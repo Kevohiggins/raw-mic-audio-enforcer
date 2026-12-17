@@ -643,3 +643,20 @@ input:checked + .slider:before {
     gap: 5px;
     cursor: pointer;
 }
+
+.badge-legend {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color);
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.6;
+}
+
+.badge-legend code {
+    color: var(--accent-green);
+    background: rgba(0, 255, 136, 0.08);
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-weight: 700;
+}

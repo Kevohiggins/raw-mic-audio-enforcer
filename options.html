@@ -64,6 +64,16 @@
                     <option value="2">Estéreo (2 canales)</option>
                 </select>
             </div>
+
+            <div class="badge-legend">
+                <strong>Indicador en la barra:</strong>
+                <span><code>MIC</code> puro activo</span> ·
+                <span><code>WARN</code> filtro detectado</span> ·
+                <span><code>PRO</code> perfil activo</span> ·
+                <span><code>ON</code> activo</span> ·
+                <span><code>EX</code> excluido</span> ·
+                <span><code>OFF</code> apagado</span>
+            </div>
         </div>
 
         <div class="options-card">
@@ -237,13 +247,13 @@
                     <span class="slider"></span>
                 </label>
             </div>
-            <div class="protocol-item">
+            <div class="protocol-item protocol-item--experimental">
                 <div>
-                    <div class="protocol-label">Forzar Passthrough en Encoded Transform</div>
-                    <div class="protocol-desc">Fuerza passthrough en pipelines de audio codificado de baja latencia (Discord, Zoom avanzado)</div>
+                    <div class="protocol-label">Forzar Passthrough en Encoded Transform <span class="badge-experimental">Experimental</span></div>
+                    <div class="protocol-desc">Fuerza passthrough en streams de audio codificado. Puede romper llamadas con encriptación E2EE (Google Meet, Discord). Desactivado por defecto.</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoEncodedTransform" aria-label="Forzar passthrough en Encoded Transform">
+                    <input type="checkbox" id="protoEncodedTransform" aria-label="Forzar passthrough en Encoded Transform experimental">
                     <span class="slider"></span>
                 </label>
             </div>

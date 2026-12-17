@@ -93,6 +93,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Perfiles por Sitio
     document.getElementById('btnSaveProfile').addEventListener('click', saveSiteProfile);
+    document.getElementById('profileDomain').addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') saveSiteProfile();
+    });
     document.getElementById('btnPresetMeet').addEventListener('click', () => {
         fillProfileForm('meet.google.com', {
             targetBitrate: '',
