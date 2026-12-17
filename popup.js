@@ -178,7 +178,7 @@ function updateSiteUI(blacklistArray, siteProfiles) {
 function queryLiveMicStatus() {
     if (!currentTabId || !currentUrl.startsWith('http')) return;
     try {
-        chrome.tabs.sendMessage(currentTabId, { type: 'RAW_MIC_GET_STATUS' }, (resp) => {
+        chrome.tabs.sendMessage(currentTabId, { type: 'RAW_MIC_GET_STATUS' }, { frameId: 0 }, (resp) => {
             if (chrome.runtime.lastError || !resp) {
                 renderLiveMic(null);
                 return;

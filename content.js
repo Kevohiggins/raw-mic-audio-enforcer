@@ -125,6 +125,7 @@ window.addEventListener('message', (event) => {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.type === 'RAW_MIC_GET_STATUS') {
+        if (window !== window.top) return;
         const reqId = 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2);
         const timer = setTimeout(() => {
             if (pendingStatus.has(reqId)) {

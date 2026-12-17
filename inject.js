@@ -41,8 +41,17 @@
 
     function cleanupTracks() {
         activeTracks = activeTracks.filter(function(t) {
-            return t.readyState === 'live';
+            return t && t.readyState === 'live';
         });
+    }
+
+    function trackLocalAudio(t) {
+        if (!t || t.kind !== 'audio') return;
+        t.__rawMicLocal = true;
+        if (activeTracks.indexOf(t) === -1) {
+            activeTracks.push(t);
+        }
+        cleanupTracks();
     }
 
     function applyChannelMode(obj) {
@@ -362,6 +371,16 @@
                 return answer;
             });
         };
+
+        if (proto.addTrack) {
+            var _at = proto.addTrack;
+            proto.addTrack = function(track) {
+                if (track && track.kind === 'audio') {
+                    trackLocalAudio(track);
+                }
+                return _at.apply(this, arguments);
+            };
+        }
     }
 
     // ============================================================
@@ -407,6 +426,17 @@
     // ============================================================
     // 9. MediaStreamTrack.applyConstraints()
     // ============================================================
+    if (window.MediaStreamTrack && MediaStreamTrack.prototype.clone) {
+        var _clone = MediaStreamTrack.prototype.clone;
+        MediaStreamTrack.prototype.clone = function() {
+            var cloned = _clone.apply(this, arguments);
+            if (this.__rawMicLocal && cloned && cloned.kind === 'audio') {
+                trackLocalAudio(cloned);
+            }
+            return cloned;
+        };
+    }
+
     if (window.MediaStreamTrack && MediaStreamTrack.prototype.applyConstraints) {
         var _ac = MediaStreamTrack.prototype.applyConstraints;
         MediaStreamTrack.prototype.applyConstraints = function(c) {
