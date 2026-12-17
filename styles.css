@@ -245,6 +245,10 @@ input:checked + .slider:before {
 }
 
 .accordion-header {
+    width: 100%;
+    background: transparent;
+    border: none;
+    text-align: left;
     padding: 12px 16px;
     display: flex;
     align-items: center;
@@ -534,6 +538,18 @@ input:checked + .slider:before {
     color: #ff9f43;
     background: rgba(255, 159, 67, 0.12);
     border-color: rgba(255, 159, 67, 0.4);
+}
+
+.mic-pill--info {
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.4);
+}
+
+.mic-pill--muted {
+    color: var(--text-muted);
+    background: rgba(140, 155, 165, 0.1);
+    border-color: rgba(140, 155, 165, 0.3);
 }
 
 .profile-badge {

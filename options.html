@@ -2,90 +2,90 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Opciones - Raw Mic Audio Enforcer</title>
+    <title data-i18n="optionsPageTitle">Opciones - Raw Mic Audio Enforcer</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body class="options-body">
     <header>
         <div class="brand">
-            <span class="brand-title">Raw Mic Audio Enforcer — Opciones</span>
+            <span class="brand-title" data-i18n="optionsHeaderTitle">Raw Mic Audio Enforcer — Opciones</span>
         </div>
-        <span class="version">v2.8.0</span>
+        <span class="version">v3.0.0</span>
     </header>
 
     <!-- Navegación de Pestañas -->
     <nav class="nav-tabs">
-        <button class="tab-btn active" id="tabBtnGeneral">General</button>
-        <button class="tab-btn" id="tabBtnProfiles">Perfiles por Sitio</button>
-        <button class="tab-btn" id="tabBtnBlacklist">Sitios Excluidos</button>
-        <button class="tab-btn" id="tabBtnProtocolos">Protocolos</button>
-        <button class="tab-btn" id="tabBtnAbout">Acerca del Autor</button>
+        <button type="button" class="tab-btn active" id="tabBtnGeneral" data-i18n="tabGeneral">General</button>
+        <button type="button" class="tab-btn" id="tabBtnProfiles" data-i18n="tabProfiles">Perfiles por Sitio</button>
+        <button type="button" class="tab-btn" id="tabBtnBlacklist" data-i18n="tabBlacklist">Sitios Excluidos</button>
+        <button type="button" class="tab-btn" id="tabBtnProtocolos" data-i18n="tabProtocols">Protocolos</button>
+        <button type="button" class="tab-btn" id="tabBtnAbout" data-i18n="tabAbout">Acerca de</button>
     </nav>
 
     <!-- Pestaña 1: General -->
     <div class="tab-panel active" id="panelGeneral">
         <div class="options-card">
-            <h2 class="options-title">Configuración General</h2>
+            <h2 class="options-title" data-i18n="generalConfigTitle">Configuración General</h2>
             <div class="master-card" id="masterCard">
                 <div class="master-info">
-                    <h3>Audio Sin Procesar</h3>
+                    <h3 data-i18n="masterHeading">Audio Sin Procesar</h3>
                     <div class="status-badge" id="statusBadge">
                         <span class="dot"></span>
-                        <span id="statusText">Desactivado</span>
+                        <span id="statusText" data-i18n="statusInactive">Desactivado</span>
                     </div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="masterToggle" aria-label="Audio Sin Procesar">
+                    <input type="checkbox" id="masterToggle" aria-label="Audio Sin Procesar" data-i18n-aria-label="masterHeading">
                     <span class="slider"></span>
                 </label>
             </div>
-            
+
             <div class="protocol-item" style="border-top: 1px solid var(--border-color); padding-top: 15px; margin-top: 15px;">
                 <div>
-                    <div class="protocol-label">Calidad de Audio</div>
-                    <div class="protocol-desc">Define la tasa de bits (bitrate) máxima para todas las intercepciones de audio.</div>
+                    <div class="protocol-label" data-i18n="audioQualityLabel">Calidad de Audio</div>
+                    <div class="protocol-desc" data-i18n="audioQualityDesc">Define el bitrate objetivo para las intercepciones WebRTC Opus y MediaRecorder.</div>
                 </div>
-                <select id="bitrateSelect" class="select-control" aria-label="Calidad de Audio">
-                    <option value="64000">64 kbps (Baja - Voz estándar)</option>
-                    <option value="128000">128 kbps (Normal - Excelente voz)</option>
-                    <option value="192000">192 kbps (Alta - Podcasts)</option>
-                    <option value="320000" selected>320 kbps (Estudio - Música/Reaper)</option>
+                <select id="bitrateSelect" class="select-control" aria-label="Calidad de Audio" data-i18n-aria-label="audioQualityLabel">
+                    <option value="64000" data-i18n="bitrate64">64 kbps (Baja - Voz estándar)</option>
+                    <option value="128000" data-i18n="bitrate128">128 kbps (Normal - Voz clara)</option>
+                    <option value="192000" data-i18n="bitrate192">192 kbps (Alta - Podcasts)</option>
+                    <option value="320000" selected data-i18n="bitrate320">320 kbps (Estudio - Música/DAW)</option>
                 </select>
             </div>
 
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Canales del Micrófono</div>
-                    <div class="protocol-desc">Auto respeta la configuración nativa de tu micrófono. Mono evita que un mic mono suene solo a la izquierda.</div>
+                    <div class="protocol-label" data-i18n="channelModeLabel">Canales del Micrófono</div>
+                    <div class="protocol-desc" data-i18n="channelModeDesc">Auto respeta la configuración nativa de tu micrófono. Mono evita que un mic mono suene solo a la izquierda.</div>
                 </div>
-                <select id="channelModeSelect" class="select-control" aria-label="Canales del Micrófono">
-                    <option value="auto" selected>Auto (Nativo del mic)</option>
-                    <option value="1">Mono (1 canal)</option>
-                    <option value="2">Estéreo (2 canales)</option>
+                <select id="channelModeSelect" class="select-control" aria-label="Canales del Micrófono" data-i18n-aria-label="channelModeLabel">
+                    <option value="auto" selected data-i18n="channelAutoLong">Auto (Nativo del mic)</option>
+                    <option value="1" data-i18n="channelMonoLong">Mono (1 canal)</option>
+                    <option value="2" data-i18n="channelStereoLong">Estéreo (2 canales)</option>
                 </select>
             </div>
 
             <div class="badge-legend">
-                <strong>Indicador en la barra:</strong>
-                <span><code>MIC</code> puro activo</span> ·
-                <span><code>WARN</code> filtro detectado</span> ·
-                <span><code>PRO</code> perfil activo</span> ·
-                <span><code>ON</code> activo</span> ·
-                <span><code>EX</code> excluido</span> ·
-                <span><code>OFF</code> apagado</span>
+                <strong data-i18n="badgeLegendLabel">Indicador en la barra:</strong>
+                <span><code>MIC</code> <span data-i18n="badgeLegendMic">puro activo</span></span> ·
+                <span><code>WARN</code> <span data-i18n="badgeLegendWarn">filtro detectado</span></span> ·
+                <span><code>PRO</code> <span data-i18n="badgeLegendPro">perfil activo</span></span> ·
+                <span><code>ON</code> <span data-i18n="badgeLegendOn">activo</span></span> ·
+                <span><code>EX</code> <span data-i18n="badgeLegendEx">excluido</span></span> ·
+                <span><code>OFF</code> <span data-i18n="badgeLegendOff">apagado</span></span>
             </div>
         </div>
 
         <div class="options-card">
-            <h2 class="options-title">Respaldo y Restauración</h2>
-            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+            <h2 class="options-title" data-i18n="backupTitle">Respaldo y Restauración</h2>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;" data-i18n="backupDesc">
                 Exportá o importá tu configuración completa (incluyendo perfiles y lista negra) o volvé a los valores recomendados.
             </p>
             <div class="backup-actions">
-                <button class="btn-secondary" id="btnExportConfig">Exportar JSON</button>
-                <button class="btn-secondary" id="btnImportConfig">Importar JSON</button>
+                <button type="button" class="btn-secondary" id="btnExportConfig" data-i18n="btnExport">Exportar JSON</button>
+                <button type="button" class="btn-secondary" id="btnImportConfig" data-i18n="btnImport">Importar JSON</button>
                 <input type="file" id="importFileInput" accept=".json,application/json" hidden>
-                <button class="btn-danger" id="btnResetDefaults">Restaurar valores por defecto</button>
+                <button type="button" class="btn-danger" id="btnResetDefaults" data-i18n="btnReset">Restaurar valores por defecto</button>
             </div>
             <div class="backup-status" id="backupStatus" aria-live="polite"></div>
         </div>
@@ -94,27 +94,27 @@
     <!-- Pestaña 2: Perfiles por Sitio -->
     <div class="tab-panel" id="panelProfiles">
         <div class="options-card">
-            <h2 class="options-title">Perfiles por Sitio</h2>
-            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
-                Sobrescribí la configuración global para dominios específicos (por ejemplo, Meet sin SDP munging o Discord en calidad estudio).
+            <h2 class="options-title" data-i18n="profilesTitle">Perfiles por Sitio</h2>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;" data-i18n="profilesDesc">
+                Sobrescribí la configuración global para dominios específicos (por ejemplo, Google Meet sin SDP munging o Discord en 320 kbps).
             </p>
 
             <div class="preset-bar">
-                <button class="preset-btn" id="btnPresetMeet">Preset: Google Meet (Seguro)</button>
-                <button class="preset-btn" id="btnPresetDiscord">Preset: Discord (Estudio 320k)</button>
+                <button type="button" class="preset-btn" id="btnPresetMeet" data-i18n="presetMeet">Preset: Google Meet (Seguro)</button>
+                <button type="button" class="preset-btn" id="btnPresetDiscord" data-i18n="presetDiscord">Preset: Discord (Estudio 320k)</button>
             </div>
 
             <div class="profile-form">
                 <div class="domain-input-group">
-                    <input type="text" id="profileDomain" class="input-domain" placeholder="ejemplo: meet.google.com" aria-label="Dominio del perfil">
-                    <button class="btn-add" id="btnSaveProfile">Guardar Perfil</button>
+                    <input type="text" id="profileDomain" class="input-domain" placeholder="ejemplo: meet.google.com" data-i18n-placeholder="domainPlaceholder" aria-label="Dominio del perfil">
+                    <button type="button" class="btn-add" id="btnSaveProfile" data-i18n="btnSaveProfile">Guardar Perfil</button>
                 </div>
 
                 <div class="profile-grid">
                     <label class="profile-field">
-                        <span>Bitrate</span>
+                        <span data-i18n="fieldBitrate">Bitrate</span>
                         <select id="profileBitrate" class="select-control">
-                            <option value="">Usar global</option>
+                            <option value="" data-i18n="useGlobal">Usar global</option>
                             <option value="64000">64 kbps</option>
                             <option value="128000">128 kbps</option>
                             <option value="192000">192 kbps</option>
@@ -122,180 +122,150 @@
                         </select>
                     </label>
                     <label class="profile-field">
-                        <span>Canales del Mic</span>
+                        <span data-i18n="fieldChannels">Canales del Mic</span>
                         <select id="profileChannelMode" class="select-control">
-                            <option value="">Usar global</option>
-                            <option value="auto">Auto (Nativo)</option>
-                            <option value="1">Mono (1ch)</option>
-                            <option value="2">Estéreo (2ch)</option>
+                            <option value="" data-i18n="useGlobal">Usar global</option>
+                            <option value="auto" data-i18n="channelAutoLong">Auto (Nativo)</option>
+                            <option value="1" data-i18n="channelMono">Mono (1ch)</option>
+                            <option value="2" data-i18n="channelStereo">Estéreo (2ch)</option>
                         </select>
                     </label>
                 </div>
 
                 <div class="profile-toggles">
-                    <label><input type="checkbox" id="profileKillEcho" checked> Bloquear Eco</label>
-                    <label><input type="checkbox" id="profileKillNoise" checked> Bloquear Ruido</label>
-                    <label><input type="checkbox" id="profileKillGain" checked> Bloquear Ganancia</label>
-                    <label><input type="checkbox" id="profileSdpMunge" checked> Forzar Opus (SDP)</label>
+                    <label><input type="checkbox" id="profileKillEcho" checked> <span data-i18n="toggleKillEcho">Bloquear Eco</span></label>
+                    <label><input type="checkbox" id="profileKillNoise" checked> <span data-i18n="toggleKillNoise">Bloquear Ruido</span></label>
+                    <label><input type="checkbox" id="profileKillGain" checked> <span data-i18n="toggleKillGain">Bloquear AGC</span></label>
+                    <label><input type="checkbox" id="profileSdpMunge" checked> <span data-i18n="toggleSdpMunge">Forzar Opus (SDP)</span></label>
                 </div>
+                <div class="backup-status" id="profileStatus" aria-live="polite"></div>
             </div>
 
             <ul class="domain-list" id="profileList" style="margin-top: 14px;"></ul>
         </div>
     </div>
 
-    <!-- Pestaña 2: Sitios Excluidos (Lista Negra) -->
+    <!-- Pestaña 3: Sitios Excluidos (Lista Negra) -->
     <div class="tab-panel" id="panelBlacklist">
         <div class="options-card">
-            <h2 class="options-title">Sitios Excluidos (Lista Negra)</h2>
-            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
-                Las páginas agregadas a esta lista usarán el procesamiento nativo del navegador.
+            <h2 class="options-title" data-i18n="blacklistTitle">Sitios Excluidos (Lista Negra)</h2>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;" data-i18n="blacklistDesc">
+                Las páginas agregadas a esta lista usarán el procesamiento de audio nativo del navegador.
             </p>
-            
+
             <div class="domain-input-group">
-                <input type="text" id="inputDomain" class="input-domain" placeholder="ejemplo: meet.google.com" aria-label="Dominio a agregar">
-                <button class="btn-add" id="btnAddDomain">Agregar Sitio</button>
+                <input type="text" id="inputDomain" class="input-domain" placeholder="ejemplo: meet.google.com" data-i18n-placeholder="domainPlaceholder" aria-label="Dominio a agregar">
+                <button type="button" class="btn-add" id="btnAddDomain" data-i18n="btnAddSite">Agregar Sitio</button>
             </div>
 
-            <ul class="domain-list" id="domainList">
-                <!-- Dominios agregados dinámicamente -->
-            </ul>
+            <ul class="domain-list" id="domainList"></ul>
         </div>
     </div>
 
-    <!-- Pestaña 3: Protocolos -->
+    <!-- Pestaña 4: Protocolos -->
     <div class="tab-panel" id="panelProtocolos">
         <div class="options-card">
-            <h2 class="options-title">Personalización de Protocolos</h2>
+            <h2 class="options-title" data-i18n="protocolsTitle">Personalización de Protocolos</h2>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Bloquear Cancelación de Eco</div>
-                    <div class="protocol-desc">Bloquea el filtro que elimina la reverberación y el eco del micrófono</div>
+                    <div class="protocol-label" data-i18n="protoKillEchoLabel">Bloquear Cancelación de Eco</div>
+                    <div class="protocol-desc" data-i18n="protoKillEchoDesc">Bloquea el filtro del navegador que elimina reverberación y eco</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoKillEcho" aria-label="Bloquear cancelación de eco">
+                    <input type="checkbox" id="protoKillEcho" aria-label="Bloquear Cancelación de Eco" data-i18n-aria-label="protoKillEchoLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Bloquear Supresión de Ruido</div>
-                    <div class="protocol-desc">Bloquea el filtro nativo del navegador que reduce el ruido de fondo</div>
+                    <div class="protocol-label" data-i18n="protoKillNoiseLabel">Bloquear Supresión de Ruido</div>
+                    <div class="protocol-desc" data-i18n="protoKillNoiseDesc">Bloquea la supresión de ruido nativa y aislamiento de voz</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoKillNoise" aria-label="Bloquear supresión de ruido">
+                    <input type="checkbox" id="protoKillNoise" aria-label="Bloquear Supresión de Ruido" data-i18n-aria-label="protoKillNoiseLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Bloquear Control Automático de Ganancia</div>
-                    <div class="protocol-desc">Bloquea el ajuste automático de volumen que sube y baja el nivel del micrófono</div>
+                    <div class="protocol-label" data-i18n="protoKillGainLabel">Bloquear Control de Ganancia</div>
+                    <div class="protocol-desc" data-i18n="protoKillGainDesc">Bloquea el ajuste automático de volumen del micrófono (AGC)</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoKillGain" aria-label="Bloquear control automático de ganancia">
+                    <input type="checkbox" id="protoKillGain" aria-label="Bloquear Control de Ganancia" data-i18n-aria-label="protoKillGainLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Forzar Opus Estéreo (SDP)</div>
-                    <div class="protocol-desc">Fuerza el códec Opus en estéreo CBR con la calidad seleccionada en llamadas WebRTC</div>
+                    <div class="protocol-label" data-i18n="protoSdpMungeLabel">Forzar Opus Alta Calidad (SDP)</div>
+                    <div class="protocol-desc" data-i18n="protoSdpMungeDesc">Fuerza Opus CBR en la calidad elegida con rollback automático</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoSdpMunge" aria-label="Forzar Opus estéreo SDP">
+                    <input type="checkbox" id="protoSdpMunge" aria-label="Forzar Opus Alta Calidad (SDP)" data-i18n-aria-label="protoSdpMungeLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Neutralizar Compresores Dinámicos</div>
-                    <div class="protocol-desc">Anula los compresores dinámicos de Web Audio (ratio 1:1)</div>
+                    <div class="protocol-label" data-i18n="protoCompressorKillLabel">Neutralizar Compresores</div>
+                    <div class="protocol-desc" data-i18n="protoCompressorKillDesc">Bloquea compresores Web Audio del micrófono en passthrough 1:1</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoCompressorKill" aria-label="Neutralizar compresores dinámicos">
+                    <input type="checkbox" id="protoCompressorKill" aria-label="Neutralizar Compresores" data-i18n-aria-label="protoCompressorKillLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Forzar Calidad en Grabaciones</div>
-                    <div class="protocol-desc">Fuerza la calidad seleccionada en grabaciones. Si está desactivado, la página decide la calidad.</div>
+                    <div class="protocol-label" data-i18n="protoMediaRecorderLabel">Forzar Calidad en Grabaciones</div>
+                    <div class="protocol-desc" data-i18n="protoMediaRecorderDesc">Aplica el bitrate elegido a MediaRecorder con fallback seguro</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoMediaRecorder" aria-label="Forzar calidad en grabaciones">
+                    <input type="checkbox" id="protoMediaRecorder" aria-label="Forzar Calidad en Grabaciones" data-i18n-aria-label="protoMediaRecorderLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Monitorear Procesadores de Audio</div>
-                    <div class="protocol-desc">Detecta y monitorea módulos de audio personalizados usados por sitios como Discord o Zoom</div>
+                    <div class="protocol-label" data-i18n="protoDisplayMediaLabel">Audio Puro al Compartir Pantalla</div>
+                    <div class="protocol-desc" data-i18n="protoDisplayMediaDesc">Elimina filtros de eco, ruido y AGC en audio de pestaña o sistema</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoAudioWorklet" aria-label="Monitorear procesadores de audio">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="protocol-item">
-                <div>
-                    <div class="protocol-label">Bloquear Filtros al Compartir Pantalla</div>
-                    <div class="protocol-desc">Elimina filtros de procesamiento de audio del sistema al compartir pantalla con audio</div>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="protoDisplayMedia" aria-label="Bloquear filtros al compartir pantalla">
+                    <input type="checkbox" id="protoDisplayMedia" aria-label="Audio Puro al Compartir Pantalla" data-i18n-aria-label="protoDisplayMediaLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item protocol-item--experimental">
                 <div>
-                    <div class="protocol-label">Forzar Passthrough en Encoded Transform <span class="badge-experimental">Experimental</span></div>
-                    <div class="protocol-desc">Fuerza passthrough en streams de audio codificado. Puede romper llamadas con encriptación E2EE (Google Meet, Discord). Desactivado por defecto.</div>
+                    <div class="protocol-label"><span data-i18n="protoForceStereoLabel">Forzar Estéreo en Nodos de Audio</span> <span class="badge-experimental" data-i18n="badgeExperimental">Experimental</span></div>
+                    <div class="protocol-desc" data-i18n="protoForceStereoDesc">Fuerza a nodos Web Audio del mic a mantener 2 canales. Apagado por defecto.</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoEncodedTransform" aria-label="Forzar passthrough en Encoded Transform experimental">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="protocol-item protocol-item--experimental">
-                <div>
-                    <div class="protocol-label">WorkletFetch <span class="badge-experimental">Experimental</span></div>
-                    <div class="protocol-desc">Descarga e intercepta módulos AudioWorklet en tiempo real, forzando passthrough puro en sus procesadores. Puede romper sitios con módulos CORS o muy complejos. Desactivado por defecto.</div>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="protoWorkletFetch" aria-label="Forzar passthrough en WorkletFetch experimental">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="protocol-item protocol-item--experimental">
-                <div>
-                    <div class="protocol-label">Forzar Estéreo en Nodos de Audio <span class="badge-experimental">Experimental</span></div>
-                    <div class="protocol-desc">Fuerza a los procesadores de audio internos de las páginas web (como Discord) a mantener 2 canales. Desactivado por defecto.</div>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="protoForceStereoNode" aria-label="Forzar estéreo en nodos de audio">
+                    <input type="checkbox" id="protoForceStereoNode" aria-label="Forzar Estéreo en Nodos de Audio" data-i18n-aria-label="protoForceStereoLabel">
                     <span class="slider"></span>
                 </label>
             </div>
         </div>
     </div>
 
-    <!-- Pestaña 4: Acerca del Autor -->
+    <!-- Pestaña 5: Acerca de -->
     <div class="tab-panel" id="panelAbout">
         <div class="options-card">
-            <h2 class="options-title" style="margin-bottom: 10px;">Acerca del Autor</h2>
+            <h2 class="options-title" style="margin-bottom: 10px;" data-i18n="aboutTitle">Acerca de</h2>
             <div style="font-size: 13px; color: var(--text-muted); line-height: 1.5; margin-bottom: 15px;">
-                Extensión dirigida y diseñada por <strong>Kevin O'Higgins</strong>, e impulsada por el código de <strong>Gemini</strong>.<br><br>
-                Si esto te pareció útil, y querés regalarme una birra, abajo tenés los botones para hacerlo. También podés contactarme, aunque si me donás posiblemente te dé más bola.
+                <p style="margin-bottom: 10px;" data-i18n="aboutBody1">Extensión dirigida y diseñada por Kevin O'Higgins, impulsada con Gemini.</p>
+                <p data-i18n="aboutBody2">Funciona 100% en local dentro de tu navegador y no recopila ningún dato. Si te resultó útil y querés apoyar el desarrollo o enviar feedback, usá los enlaces de abajo.</p>
             </div>
             <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                <a href="https://kevohiggins.pages.dev/contactame" target="_blank" rel="noopener noreferrer" style="background: var(--bg-main); border: 1px solid var(--border-color); color: var(--text-main); padding: 6px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; cursor: pointer; transition: 0.2s;">Contacto / Feedback</a>
-                <a href="https://link.mercadopago.com.ar/kevohiggins" target="_blank" rel="noopener noreferrer" style="background: var(--accent-green); border: 1px solid var(--accent-green); color: #0b0f19; padding: 6px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; cursor: pointer; transition: 0.2s; font-weight: bold;">Donar (MercadoPago)</a>
-                <a href="https://www.paypal.me/KevOHiggins" target="_blank" rel="noopener noreferrer" style="background: var(--accent-green); border: 1px solid var(--accent-green); color: #0b0f19; padding: 6px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; cursor: pointer; transition: 0.2s; font-weight: bold;">Donar (PayPal)</a>
+                <a href="https://kevohiggins.pages.dev/contactame" target="_blank" rel="noopener noreferrer" style="background: var(--bg-main); border: 1px solid var(--border-color); color: var(--text-main); padding: 6px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; cursor: pointer; transition: 0.2s;" data-i18n="btnContact">Contacto / Feedback</a>
+                <a href="https://link.mercadopago.com.ar/kevohiggins" target="_blank" rel="noopener noreferrer" style="background: var(--accent-green); border: 1px solid var(--accent-green); color: #0b0f19; padding: 6px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; cursor: pointer; transition: 0.2s; font-weight: bold;" data-i18n="btnDonateMp">Donar (MercadoPago)</a>
+                <a href="https://www.paypal.me/KevOHiggins" target="_blank" rel="noopener noreferrer" style="background: var(--accent-green); border: 1px solid var(--accent-green); color: #0b0f19; padding: 6px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; cursor: pointer; transition: 0.2s; font-weight: bold;" data-i18n="btnDonatePaypal">Donar (PayPal)</a>
             </div>
         </div>
     </div>
 
+    <script src="i18n.js"></script>
     <script src="options.js"></script>
 </body>
 </html>

@@ -1,3 +1,6 @@
+// popup.js - Popup UI controller (v3.0.0)
+'use strict';
+
 const DEFAULT_CONFIG = {
     enabled: true,
     blacklist: [],
@@ -11,55 +14,64 @@ const DEFAULT_CONFIG = {
         sdpMunge: true,
         compressorKill: true,
         mediaRecorder: true,
-        audioWorklet: true,
         displayMedia: true,
-        encodedTransform: false,
-        workletFetch: false,
         forceStereoNode: false
     }
 };
+
+const PROTO_KEYS = [
+    'killEcho', 'killNoise', 'killGain', 'sdpMunge',
+    'compressorKill', 'mediaRecorder', 'displayMedia', 'forceStereoNode'
+];
 
 let currentHostname = '';
 let currentUrl = '';
 let currentTabId = null;
 
+function tr(key, fallback) {
+    return typeof t === 'function' ? t(key, fallback) : fallback;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    // 1. Obtener la pestaña activa
+    if (typeof applyI18n === 'function') applyI18n();
+
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs && tabs[0] && tabs[0].url) {
+        if (!chrome.runtime.lastError && tabs && tabs[0]) {
             currentTabId = tabs[0].id;
-            try {
-                const url = new URL(tabs[0].url);
-                currentHostname = url.hostname.toLowerCase();
-                currentUrl = tabs[0].url;
-            } catch(e) {
-                currentHostname = '';
-                currentUrl = '';
+            if (tabs[0].url) {
+                try {
+                    const url = new URL(tabs[0].url);
+                    currentHostname = url.hostname.toLowerCase();
+                    currentUrl = tabs[0].url;
+                } catch(e) {
+                    currentHostname = '';
+                    currentUrl = '';
+                }
             }
         }
         loadState();
         queryLiveMicStatus();
     });
 
-    // 2. Event Listeners
     document.getElementById('masterToggle').addEventListener('change', (e) => {
         const enabled = e.target.checked;
         chrome.storage.local.set({ enabled: enabled }, () => {
             updateMasterUI(enabled);
-            setTimeout(queryLiveMicStatus, 150);
+            setTimeout(queryLiveMicStatus, 180);
         });
     });
 
     document.getElementById('channelModeSelect').addEventListener('change', (e) => {
         chrome.storage.local.set({ channelMode: e.target.value }, () => {
-            setTimeout(queryLiveMicStatus, 150);
+            setTimeout(queryLiveMicStatus, 180);
         });
     });
 
     document.getElementById('btnSiteToggle').addEventListener('click', () => {
         if (!currentHostname) return;
         chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
-            let blacklist = items.blacklist || [];
+            if (chrome.runtime.lastError) return;
+            let blacklist = Array.isArray(items.blacklist) ? items.blacklist : [];
             const siteProfiles = items.siteProfiles || {};
             const isMatching = (d) => {
                 const clean = (d || '').trim().toLowerCase();
@@ -72,30 +84,29 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             chrome.storage.local.set({ blacklist: blacklist }, () => {
                 updateSiteUI(blacklist, siteProfiles);
-                setTimeout(queryLiveMicStatus, 150);
+                setTimeout(queryLiveMicStatus, 180);
             });
         });
     });
 
-    // Acordeón
     const accordion = document.getElementById('expertAccordion');
-    document.getElementById('accordionHeader').addEventListener('click', () => {
-        accordion.classList.toggle('open');
+    const accordionHeader = document.getElementById('accordionHeader');
+    accordionHeader.addEventListener('click', () => {
+        const isOpen = accordion.classList.toggle('open');
+        accordionHeader.setAttribute('aria-expanded', String(isOpen));
     });
 
-    // Protocolos individuales
-    const protoKeys = ['killEcho', 'killNoise', 'killGain', 'sdpMunge', 'compressorKill', 'mediaRecorder', 'audioWorklet', 'displayMedia', 'encodedTransform', 'workletFetch'];
-    protoKeys.forEach(key => {
+    PROTO_KEYS.forEach(key => {
         const id = 'proto' + key.charAt(0).toUpperCase() + key.slice(1);
         const input = document.getElementById(id);
         if (input) {
             input.addEventListener('change', () => {
                 saveProtocols();
+                setTimeout(queryLiveMicStatus, 180);
             });
         }
     });
 
-    // Abrir Opciones
     document.getElementById('btnOpenOptions').addEventListener('click', () => {
         if (chrome.runtime.openOptionsPage) {
             chrome.runtime.openOptionsPage();
@@ -103,12 +114,19 @@ document.addEventListener('DOMContentLoaded', () => {
             window.open(chrome.runtime.getURL('options.html'));
         }
     });
+
+    if (chrome.storage && chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area === 'local') loadState();
+        });
+    }
 });
 
 function loadState() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        if (chrome.runtime.lastError) return;
         const enabled = items.enabled !== undefined ? items.enabled : true;
-        const blacklist = items.blacklist || [];
+        const blacklist = Array.isArray(items.blacklist) ? items.blacklist : [];
         const protocols = Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {});
         const channelMode = items.channelMode || 'auto';
         const siteProfiles = items.siteProfiles || {};
@@ -124,10 +142,8 @@ function loadState() {
         document.getElementById('protoSdpMunge').checked = !!protocols.sdpMunge;
         document.getElementById('protoCompressorKill').checked = !!protocols.compressorKill;
         document.getElementById('protoMediaRecorder').checked = !!protocols.mediaRecorder;
-        document.getElementById('protoAudioWorklet').checked = protocols.audioWorklet !== false;
         document.getElementById('protoDisplayMedia').checked = protocols.displayMedia !== false;
-        document.getElementById('protoEncodedTransform').checked = !!protocols.encodedTransform;
-        document.getElementById('protoWorkletFetch').checked = !!protocols.workletFetch;
+        document.getElementById('protoForceStereoNode').checked = !!protocols.forceStereoNode;
     });
 }
 
@@ -136,10 +152,10 @@ function updateMasterUI(enabled) {
     const statusText = document.getElementById('statusText');
     if (enabled) {
         card.classList.add('active');
-        statusText.textContent = 'Activo';
+        statusText.textContent = tr('statusActive', 'Activo');
     } else {
         card.classList.remove('active');
-        statusText.textContent = 'Desactivado';
+        statusText.textContent = tr('statusInactive', 'Desactivado');
     }
 }
 
@@ -147,9 +163,9 @@ function updateSiteUI(blacklistArray, siteProfiles) {
     const domainEl = document.getElementById('siteDomain');
     const btn = document.getElementById('btnSiteToggle');
     const badge = document.getElementById('siteProfileBadge');
-    
+
     if (!currentHostname || !currentUrl.startsWith('http')) {
-        domainEl.textContent = 'Página del sistema';
+        domainEl.textContent = tr('systemPage', 'Página del sistema');
         btn.style.display = 'none';
         if (badge) badge.hidden = true;
         return;
@@ -172,10 +188,10 @@ function updateSiteUI(blacklistArray, siteProfiles) {
     if (badge) badge.hidden = !hasProfile;
 
     if (isExcluded) {
-        btn.textContent = 'Re-activar sitio';
+        btn.textContent = tr('btnReenableSite', 'Re-activar sitio');
         btn.classList.add('excluded');
     } else {
-        btn.textContent = 'Excluir sitio';
+        btn.textContent = tr('btnExcludeSite', 'Excluir sitio');
         btn.classList.remove('excluded');
     }
 }
@@ -218,34 +234,52 @@ function renderLiveMic(status) {
     pillsEl.innerHTML = '';
     if (!status || !status.tracks || status.tracks.length === 0) {
         card.classList.remove('live');
-        stateEl.textContent = 'Inactivo';
-        deviceEl.textContent = 'Sin micrófono activo en esta pestaña';
+        stateEl.textContent = tr('liveMicInactive', 'Inactivo');
+        deviceEl.textContent = tr('liveMicEmpty', 'Sin micrófono activo en esta pestaña');
         return;
     }
 
-    const t = status.tracks[0];
+    const t0 = status.tracks[0];
     card.classList.add('live');
-    stateEl.textContent = status.tracks.length > 1 ? status.tracks.length + ' tracks' : 'En uso';
-    deviceEl.textContent = t.label || 'Micrófono activo';
+    stateEl.textContent = status.tracks.length > 1
+        ? status.tracks.length + ' ' + tr('liveMicTracksSuffix', 'tracks')
+        : tr('liveMicInUse', 'En uso');
+    deviceEl.textContent = t0.label || tr('defaultMicLabel', 'Micrófono activo');
 
     const p = status.protocols || {};
+    const enforceOn = status.isActive !== false;
     const pills = [];
-    if (t.sampleRate) pills.push({ text: Math.round(t.sampleRate / 1000) + ' kHz', ok: true });
-    if (t.channelCount) pills.push({ text: t.channelCount + ' ch', ok: true });
-    if (t.echoCancellation !== undefined) pills.push({ text: 'Eco ' + (t.echoCancellation ? 'ON' : 'OFF'), ok: !t.echoCancellation || p.killEcho === false });
-    if (t.noiseSuppression !== undefined) pills.push({ text: 'Ruido ' + (t.noiseSuppression ? 'ON' : 'OFF'), ok: !t.noiseSuppression || p.killNoise === false });
-    if (t.autoGainControl !== undefined) pills.push({ text: 'AGC ' + (t.autoGainControl ? 'ON' : 'OFF'), ok: !t.autoGainControl || p.killGain === false });
+    if (t0.sampleRate) pills.push({ text: Math.round(t0.sampleRate / 1000) + ' kHz', kind: 'ok' });
+    if (t0.channelCount) pills.push({ text: t0.channelCount + ' ch', kind: 'ok' });
+    if (t0.echoCancellation !== undefined) {
+        pills.push({ text: tr('pillEcho', 'Eco') + ' ' + (t0.echoCancellation ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!t0.echoCancellation || p.killEcho === false) ? 'ok' : 'warn') });
+    }
+    if (t0.noiseSuppression !== undefined) {
+        pills.push({ text: tr('pillNoise', 'Ruido') + ' ' + (t0.noiseSuppression ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!t0.noiseSuppression || p.killNoise === false) ? 'ok' : 'warn') });
+    }
+    if (t0.autoGainControl !== undefined) {
+        pills.push({ text: 'AGC ' + (t0.autoGainControl ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!t0.autoGainControl || p.killGain === false) ? 'ok' : 'warn') });
+    }
+    if (status.hasAppWorklet) {
+        pills.push({
+            text: tr('pillAppDsp', 'DSP web'),
+            kind: 'info',
+            title: tr('pillAppDspTitle', 'Esta web cargó un procesador AudioWorklet propio sobre el mic. Desactivá también los filtros internos de la app.')
+        });
+    }
 
-    pills.forEach(p => {
+    pills.forEach(item => {
         const span = document.createElement('span');
-        span.className = 'mic-pill ' + (p.ok ? 'mic-pill--ok' : 'mic-pill--warn');
-        span.textContent = p.text;
+        span.className = 'mic-pill mic-pill--' + item.kind;
+        span.textContent = item.text;
+        if (item.title) span.title = item.title;
         pillsEl.appendChild(span);
     });
 }
 
 function saveProtocols() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        if (chrome.runtime.lastError) return;
         const current = Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {});
         const protocols = Object.assign(current, {
             killEcho: document.getElementById('protoKillEcho').checked,
@@ -254,10 +288,8 @@ function saveProtocols() {
             sdpMunge: document.getElementById('protoSdpMunge').checked,
             compressorKill: document.getElementById('protoCompressorKill').checked,
             mediaRecorder: document.getElementById('protoMediaRecorder').checked,
-            audioWorklet: document.getElementById('protoAudioWorklet').checked,
             displayMedia: document.getElementById('protoDisplayMedia').checked,
-            encodedTransform: document.getElementById('protoEncodedTransform').checked,
-            workletFetch: document.getElementById('protoWorkletFetch').checked
+            forceStereoNode: document.getElementById('protoForceStereoNode').checked
         });
         chrome.storage.local.set({ protocols: protocols });
     });

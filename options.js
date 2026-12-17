@@ -1,3 +1,6 @@
+// options.js - Options page controller (v3.0.0)
+'use strict';
+
 const DEFAULT_CONFIG = {
     enabled: true,
     blacklist: [],
@@ -11,18 +14,24 @@ const DEFAULT_CONFIG = {
         sdpMunge: true,
         compressorKill: true,
         mediaRecorder: true,
-        audioWorklet: true,
         displayMedia: true,
-        encodedTransform: false,
-        workletFetch: false,
         forceStereoNode: false
     }
 };
 
+const PROTO_KEYS = [
+    'killEcho', 'killNoise', 'killGain', 'sdpMunge',
+    'compressorKill', 'mediaRecorder', 'displayMedia', 'forceStereoNode'
+];
+
+function tr(key, fallback) {
+    return typeof t === 'function' ? t(key, fallback) : fallback;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+    if (typeof applyI18n === 'function') applyI18n();
     loadOptions();
 
-    // Navegación de Pestañas
     const tabMapping = [
         { btn: 'tabBtnGeneral', panel: 'panelGeneral' },
         { btn: 'tabBtnProfiles', panel: 'panelProfiles' },
@@ -35,11 +44,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const btnEl = document.getElementById(tab.btn);
         if (btnEl) {
             btnEl.addEventListener('click', () => {
-                tabMapping.forEach(t => {
-                    const b = document.getElementById(t.btn);
-                    const p = document.getElementById(t.panel);
+                tabMapping.forEach(tb => {
+                    const b = document.getElementById(tb.btn);
+                    const p = document.getElementById(tb.panel);
                     if (b && p) {
-                        const isActive = (t.btn === tab.btn);
+                        const isActive = (tb.btn === tab.btn);
                         b.classList.toggle('active', isActive);
                         p.classList.toggle('active', isActive);
                     }
@@ -48,7 +57,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Switch Maestro
     document.getElementById('masterToggle').addEventListener('change', (e) => {
         const enabled = e.target.checked;
         chrome.storage.local.set({ enabled: enabled }, () => {
@@ -56,15 +64,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // Agregar Dominio
     document.getElementById('btnAddDomain').addEventListener('click', addDomain);
-    document.getElementById('inputDomain').addEventListener('keypress', (e) => {
+    document.getElementById('inputDomain').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') addDomain();
     });
 
-    // Switchees de Protocolos
-    const protoKeys = ['killEcho', 'killNoise', 'killGain', 'sdpMunge', 'compressorKill', 'mediaRecorder', 'audioWorklet', 'displayMedia', 'encodedTransform', 'workletFetch', 'forceStereoNode'];
-    protoKeys.forEach(key => {
+    PROTO_KEYS.forEach(key => {
         const id = 'proto' + key.charAt(0).toUpperCase() + key.slice(1);
         const input = document.getElementById(id);
         if (input) {
@@ -72,7 +77,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Selector de Bitrate
     const bitrateSelect = document.getElementById('bitrateSelect');
     if (bitrateSelect) {
         bitrateSelect.addEventListener('change', (e) => {
@@ -83,7 +87,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Selector de Canales del Micrófono
     const channelModeSelect = document.getElementById('channelModeSelect');
     if (channelModeSelect) {
         channelModeSelect.addEventListener('change', (e) => {
@@ -91,9 +94,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Perfiles por Sitio
     document.getElementById('btnSaveProfile').addEventListener('click', saveSiteProfile);
-    document.getElementById('profileDomain').addEventListener('keypress', (e) => {
+    document.getElementById('profileDomain').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') saveSiteProfile();
     });
     document.getElementById('btnPresetMeet').addEventListener('click', () => {
@@ -102,6 +104,7 @@ document.addEventListener('DOMContentLoaded', () => {
             channelMode: 'auto',
             protocols: { killEcho: true, killNoise: true, killGain: true, sdpMunge: false }
         });
+        setProfileStatus(tr('profilePresetLoaded', 'Preset cargado — hacé clic en Guardar Perfil para aplicarlo.'));
     });
     document.getElementById('btnPresetDiscord').addEventListener('click', () => {
         fillProfileForm('discord.com', {
@@ -109,9 +112,9 @@ document.addEventListener('DOMContentLoaded', () => {
             channelMode: '2',
             protocols: { killEcho: true, killNoise: true, killGain: true, sdpMunge: true }
         });
+        setProfileStatus(tr('profilePresetLoaded', 'Preset cargado — hacé clic en Guardar Perfil para aplicarlo.'));
     });
 
-    // Respaldo y Restauración
     document.getElementById('btnExportConfig').addEventListener('click', exportConfig);
     document.getElementById('btnImportConfig').addEventListener('click', () => {
         document.getElementById('importFileInput').click();
@@ -119,7 +122,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('importFileInput').addEventListener('change', importConfig);
     document.getElementById('btnResetDefaults').addEventListener('click', resetDefaults);
 
-    // Sincronizar si se cambia algo desde el popup mientras Opciones está abierta
     if (chrome.storage && chrome.storage.onChanged) {
         chrome.storage.onChanged.addListener((changes, area) => {
             if (area === 'local') loadOptions();
@@ -129,8 +131,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function loadOptions() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        if (chrome.runtime && chrome.runtime.lastError) return;
         const enabled = items.enabled !== undefined ? items.enabled : true;
-        const blacklist = items.blacklist || [];
+        const blacklist = Array.isArray(items.blacklist) ? items.blacklist : [];
         const targetBitrate = items.targetBitrate || 320000;
         const channelMode = items.channelMode || 'auto';
         const siteProfiles = items.siteProfiles || {};
@@ -140,7 +143,7 @@ function loadOptions() {
         updateMasterUI(enabled);
         renderBlacklist(blacklist);
         renderProfiles(siteProfiles);
-        
+
         const bitrateSelect = document.getElementById('bitrateSelect');
         if (bitrateSelect) bitrateSelect.value = targetBitrate.toString();
 
@@ -153,10 +156,7 @@ function loadOptions() {
         document.getElementById('protoSdpMunge').checked = !!protocols.sdpMunge;
         document.getElementById('protoCompressorKill').checked = !!protocols.compressorKill;
         document.getElementById('protoMediaRecorder').checked = !!protocols.mediaRecorder;
-        document.getElementById('protoAudioWorklet').checked = protocols.audioWorklet !== false;
         document.getElementById('protoDisplayMedia').checked = protocols.displayMedia !== false;
-        document.getElementById('protoEncodedTransform').checked = !!protocols.encodedTransform;
-        document.getElementById('protoWorkletFetch').checked = !!protocols.workletFetch;
         document.getElementById('protoForceStereoNode').checked = !!protocols.forceStereoNode;
     });
 }
@@ -166,10 +166,10 @@ function updateMasterUI(enabled) {
     const statusText = document.getElementById('statusText');
     if (enabled) {
         card.classList.add('active');
-        statusText.textContent = 'Activo';
+        statusText.textContent = tr('statusActive', 'Activo');
     } else {
         card.classList.remove('active');
-        statusText.textContent = 'Desactivado';
+        statusText.textContent = tr('statusInactive', 'Desactivado');
     }
 }
 
@@ -178,21 +178,24 @@ function renderBlacklist(blacklist) {
     listEl.innerHTML = '';
 
     if (blacklist.length === 0) {
-        listEl.innerHTML = '<li style="font-size: 12px; color: var(--text-muted); padding: 8px;">No hay sitios excluidos. La extensión se aplicará en todas las webs.</li>';
+        const empty = document.createElement('li');
+        empty.style.cssText = 'font-size: 12px; color: var(--text-muted); padding: 8px;';
+        empty.textContent = tr('blacklistEmpty', 'No hay sitios excluidos. La extensión se aplicará en todas las webs.');
+        listEl.appendChild(empty);
         return;
     }
 
     blacklist.forEach(domain => {
         const li = document.createElement('li');
         li.className = 'domain-item';
-        
+
         const span = document.createElement('span');
         span.textContent = domain;
 
         const btnRemove = document.createElement('button');
+        btnRemove.type = 'button';
         btnRemove.className = 'btn-remove';
-        btnRemove.textContent = 'Eliminar';
-        btnRemove.title = 'Eliminar de lista negra';
+        btnRemove.textContent = tr('btnRemove', 'Eliminar');
         btnRemove.addEventListener('click', () => removeDomain(domain));
 
         li.appendChild(span);
@@ -207,7 +210,8 @@ function addDomain() {
     if (!domain) return;
 
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
-        let blacklist = items.blacklist || [];
+        if (chrome.runtime && chrome.runtime.lastError) return;
+        const blacklist = Array.isArray(items.blacklist) ? items.blacklist.slice() : [];
         if (!blacklist.includes(domain)) {
             blacklist.push(domain);
             chrome.storage.local.set({ blacklist: blacklist }, () => {
@@ -220,8 +224,8 @@ function addDomain() {
 
 function removeDomain(domain) {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
-        let blacklist = items.blacklist || [];
-        blacklist = blacklist.filter(d => d !== domain);
+        if (chrome.runtime && chrome.runtime.lastError) return;
+        const blacklist = (Array.isArray(items.blacklist) ? items.blacklist : []).filter(d => d !== domain);
         chrome.storage.local.set({ blacklist: blacklist }, () => {
             renderBlacklist(blacklist);
         });
@@ -236,10 +240,7 @@ function saveProtocols() {
         sdpMunge: document.getElementById('protoSdpMunge').checked,
         compressorKill: document.getElementById('protoCompressorKill').checked,
         mediaRecorder: document.getElementById('protoMediaRecorder').checked,
-        audioWorklet: document.getElementById('protoAudioWorklet').checked,
         displayMedia: document.getElementById('protoDisplayMedia').checked,
-        encodedTransform: document.getElementById('protoEncodedTransform').checked,
-        workletFetch: document.getElementById('protoWorkletFetch').checked,
         forceStereoNode: document.getElementById('protoForceStereoNode').checked
     };
     chrome.storage.local.set({ protocols: protocols });
@@ -250,9 +251,22 @@ function normalizeDomain(raw) {
     try {
         if (domain.includes('://')) domain = new URL(domain).hostname.toLowerCase();
     } catch(e) {}
-    domain = domain.replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
-    if (!domain || domain === '__proto__' || domain === 'constructor' || domain === 'prototype') return '';
+    domain = domain
+        .replace(/^\*\./, '')
+        .replace(/[/?#].*$/, '')
+        .replace(/:\d+$/, '')
+        .replace(/^\.+|\.+$/g, '')
+        .trim();
+    if (!domain || domain.length > 253 || domain.includes('..') || !/^[a-z0-9.-]+$/.test(domain)) return '';
+    if (domain === '__proto__' || domain === 'constructor' || domain === 'prototype') return '';
     return domain;
+}
+
+function setProfileStatus(msg) {
+    const el = document.getElementById('profileStatus');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.color = 'var(--accent-green)';
 }
 
 function fillProfileForm(domain, prof) {
@@ -284,17 +298,20 @@ function saveSiteProfile() {
     if (chVal) profile.channelMode = chVal;
 
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        if (chrome.runtime && chrome.runtime.lastError) return;
         const siteProfiles = Object.assign({}, items.siteProfiles || {});
         siteProfiles[domain] = profile;
         chrome.storage.local.set({ siteProfiles: siteProfiles }, () => {
             renderProfiles(siteProfiles);
             document.getElementById('profileDomain').value = '';
+            setProfileStatus(tr('profileSaved', 'Perfil de sitio guardado.'));
         });
     });
 }
 
 function removeSiteProfile(domain) {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        if (chrome.runtime && chrome.runtime.lastError) return;
         const siteProfiles = Object.assign({}, items.siteProfiles || {});
         delete siteProfiles[domain];
         chrome.storage.local.set({ siteProfiles: siteProfiles }, () => {
@@ -310,7 +327,10 @@ function renderProfiles(siteProfiles) {
 
     const domains = Object.keys(siteProfiles || {});
     if (domains.length === 0) {
-        listEl.innerHTML = '<li style="font-size: 12px; color: var(--text-muted); padding: 8px;">No hay perfiles por sitio. Todas las webs usan la configuración global.</li>';
+        const empty = document.createElement('li');
+        empty.style.cssText = 'font-size: 12px; color: var(--text-muted); padding: 8px;';
+        empty.textContent = tr('profilesEmpty', 'No hay perfiles por sitio. Todas las webs usan la configuración global.');
+        listEl.appendChild(empty);
         return;
     }
 
@@ -326,14 +346,16 @@ function renderProfiles(siteProfiles) {
 
         const parts = [];
         if (prof.targetBitrate) parts.push((prof.targetBitrate / 1000) + ' kbps');
-        if (prof.channelMode) parts.push(prof.channelMode === '1' ? 'Mono' : prof.channelMode === '2' ? 'Estéreo' : 'Auto');
+        if (prof.channelMode) {
+            parts.push(prof.channelMode === '1' ? tr('channelMono', 'Mono (1ch)') : prof.channelMode === '2' ? tr('channelStereo', 'Estéreo (2ch)') : tr('channelAuto', 'Auto'));
+        }
         if (prof.protocols) {
             parts.push('SDP ' + (prof.protocols.sdpMunge !== false ? 'ON' : 'OFF'));
         }
         const sub = document.createElement('div');
         sub.style.fontSize = '11px';
         sub.style.color = 'var(--text-muted)';
-        sub.textContent = parts.join(' · ') || 'Personalizado';
+        sub.textContent = parts.join(' · ') || tr('profileCustom', 'Personalizado');
 
         info.appendChild(title);
         info.appendChild(sub);
@@ -343,13 +365,15 @@ function renderProfiles(siteProfiles) {
         actions.style.gap = '10px';
 
         const btnEdit = document.createElement('button');
+        btnEdit.type = 'button';
         btnEdit.className = 'btn-link';
-        btnEdit.textContent = 'Editar';
+        btnEdit.textContent = tr('btnEdit', 'Editar');
         btnEdit.addEventListener('click', () => fillProfileForm(domain, prof));
 
         const btnRemove = document.createElement('button');
+        btnRemove.type = 'button';
         btnRemove.className = 'btn-remove';
-        btnRemove.textContent = 'Eliminar';
+        btnRemove.textContent = tr('btnRemove', 'Eliminar');
         btnRemove.addEventListener('click', () => removeSiteProfile(domain));
 
         actions.appendChild(btnEdit);
@@ -369,13 +393,14 @@ function setBackupStatus(msg, isError) {
 
 function exportConfig() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        if (chrome.runtime && chrome.runtime.lastError) return;
         const data = {
             enabled: items.enabled !== undefined ? items.enabled : true,
-            blacklist: items.blacklist || [],
+            blacklist: Array.isArray(items.blacklist) ? items.blacklist : [],
             targetBitrate: items.targetBitrate || 320000,
             channelMode: items.channelMode || 'auto',
             siteProfiles: items.siteProfiles || {},
-            protocols: Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {})
+            protocols: sanitizeImportedProtocols(items.protocols)
         };
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -384,7 +409,7 @@ function exportConfig() {
         a.download = 'raw-mic-enforcer-config.json';
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setBackupStatus('Configuración exportada correctamente.', false);
+        setBackupStatus(tr('backupExportOk', 'Configuración exportada correctamente.'), false);
     });
 }
 
@@ -426,7 +451,7 @@ function importConfig(e) {
     reader.onload = () => {
         try {
             const parsed = JSON.parse(reader.result);
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON inválido');
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid JSON');
             const sanitized = {
                 enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
                 blacklist: Array.isArray(parsed.blacklist)
@@ -439,10 +464,10 @@ function importConfig(e) {
             };
             chrome.storage.local.set(sanitized, () => {
                 loadOptions();
-                setBackupStatus('Configuración importada correctamente.', false);
+                setBackupStatus(tr('backupImportOk', 'Configuración importada correctamente.'), false);
             });
         } catch(err) {
-            setBackupStatus('Error al importar: archivo JSON inválido.', true);
+            setBackupStatus(tr('backupImportErr', 'Error al importar: archivo JSON inválido.'), true);
         }
         e.target.value = '';
     };
@@ -452,6 +477,6 @@ function importConfig(e) {
 function resetDefaults() {
     chrome.storage.local.set(DEFAULT_CONFIG, () => {
         loadOptions();
-        setBackupStatus('Valores por defecto restaurados.', false);
+        setBackupStatus(tr('backupResetOk', 'Valores por defecto restaurados.'), false);
     });
 }

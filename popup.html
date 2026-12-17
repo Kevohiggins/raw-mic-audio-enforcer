@@ -2,28 +2,28 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Raw Mic Audio Enforcer</title>
+    <title data-i18n="extName">Raw Mic Audio Enforcer</title>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
     <header>
         <div class="brand">
-            <span class="brand-title">Raw Mic Enforcer</span>
+            <span class="brand-title" data-i18n="brandShort">Raw Mic Enforcer</span>
         </div>
-        <span class="version">v2.8.0</span>
+        <span class="version">v3.0.0</span>
     </header>
 
     <!-- Switch Maestro -->
     <div class="master-card" id="masterCard">
         <div class="master-info">
-            <h3>Audio Sin Procesar</h3>
+            <h3 data-i18n="masterHeading">Audio Sin Procesar</h3>
             <div class="status-badge" id="statusBadge">
                 <span class="dot"></span>
-                <span id="statusText">Desactivado</span>
+                <span id="statusText" data-i18n="statusInactive">Desactivado</span>
             </div>
         </div>
         <label class="switch">
-            <input type="checkbox" id="masterToggle" aria-label="Audio Sin Procesar">
+            <input type="checkbox" id="masterToggle" aria-label="Audio Sin Procesar" data-i18n-aria-label="masterHeading">
             <span class="slider"></span>
         </label>
     </div>
@@ -31,137 +31,117 @@
     <!-- Toggle por Sitio Actual -->
     <div class="site-card" id="siteCard">
         <div class="site-info">
-            <div class="site-label">Sitio Actual <span class="profile-badge" id="siteProfileBadge" hidden>Perfil</span></div>
-            <div class="site-domain" id="siteDomain">cargando...</div>
+            <div class="site-label"><span data-i18n="currentSiteLabel">Sitio Actual</span> <span class="profile-badge" id="siteProfileBadge" hidden data-i18n="profileBadge">Perfil</span></div>
+            <div class="site-domain" id="siteDomain" data-i18n="loading">cargando...</div>
         </div>
-        <button class="btn-site-toggle" id="btnSiteToggle">Excluir Sitio</button>
+        <button type="button" class="btn-site-toggle" id="btnSiteToggle" data-i18n="btnExcludeSite">Excluir sitio</button>
     </div>
 
     <!-- Indicador en Vivo del Micrófono -->
     <div class="live-mic-card" id="liveMicCard">
         <div class="live-mic-header">
-            <span class="site-label">Micrófono en Vivo</span>
-            <span class="live-mic-state" id="liveMicState">Inactivo</span>
+            <span class="site-label" data-i18n="liveMicHeading">Micrófono en Vivo</span>
+            <span class="live-mic-state" id="liveMicState" data-i18n="liveMicInactive">Inactivo</span>
         </div>
-        <div class="live-mic-device" id="liveMicDevice">Sin micrófono activo en esta pestaña</div>
+        <div class="live-mic-device" id="liveMicDevice" data-i18n="liveMicEmpty">Sin micrófono activo en esta pestaña</div>
         <div class="mic-pills" id="liveMicPills"></div>
     </div>
 
     <!-- Opciones Avanzadas -->
     <div class="accordion" id="expertAccordion">
-        <div class="accordion-header" id="accordionHeader">
-            <span>Opciones Avanzadas</span>
-            <span class="accordion-icon">▼</span>
-        </div>
+        <button type="button" class="accordion-header" id="accordionHeader" aria-expanded="false">
+            <span data-i18n="advancedOptions">Opciones Avanzadas</span>
+            <span class="accordion-icon" aria-hidden="true">▼</span>
+        </button>
         <div class="accordion-content">
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Canales del Micrófono</div>
-                    <div class="protocol-desc">Auto respeta tu hardware; Mono evita audio solo en canal izquierdo</div>
+                    <div class="protocol-label" data-i18n="channelModeLabel">Canales del Micrófono</div>
+                    <div class="protocol-desc" data-i18n="channelModeDescShort">Auto respeta tu hardware; Mono evita audio solo en canal izquierdo</div>
                 </div>
-                <select id="channelModeSelect" class="select-control select-control--compact" aria-label="Canales del micrófono">
-                    <option value="auto">Auto</option>
-                    <option value="1">Mono (1ch)</option>
-                    <option value="2">Estéreo (2ch)</option>
+                <select id="channelModeSelect" class="select-control select-control--compact" aria-label="Canales del micrófono" data-i18n-aria-label="channelModeLabel">
+                    <option value="auto" data-i18n="channelAuto">Auto</option>
+                    <option value="1" data-i18n="channelMono">Mono (1ch)</option>
+                    <option value="2" data-i18n="channelStereo">Estéreo (2ch)</option>
                 </select>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Bloquear Cancelación de Eco</div>
-                    <div class="protocol-desc">Bloquea el filtro que elimina la reverberación</div>
+                    <div class="protocol-label" data-i18n="protoKillEchoLabel">Bloquear Cancelación de Eco</div>
+                    <div class="protocol-desc" data-i18n="protoKillEchoDesc">Bloquea el filtro del navegador que elimina reverberación y eco</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoKillEcho" aria-label="Bloquear cancelación de eco">
+                    <input type="checkbox" id="protoKillEcho" aria-label="Bloquear Cancelación de Eco" data-i18n-aria-label="protoKillEchoLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Bloquear Supresión de Ruido</div>
-                    <div class="protocol-desc">Bloquea el filtro nativo que reduce ruido de fondo</div>
+                    <div class="protocol-label" data-i18n="protoKillNoiseLabel">Bloquear Supresión de Ruido</div>
+                    <div class="protocol-desc" data-i18n="protoKillNoiseDesc">Bloquea la supresión de ruido nativa y aislamiento de voz</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoKillNoise" aria-label="Bloquear supresión de ruido">
+                    <input type="checkbox" id="protoKillNoise" aria-label="Bloquear Supresión de Ruido" data-i18n-aria-label="protoKillNoiseLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Bloquear Control de Ganancia</div>
-                    <div class="protocol-desc">Bloquea el ajuste automático de volumen del micrófono</div>
+                    <div class="protocol-label" data-i18n="protoKillGainLabel">Bloquear Control de Ganancia</div>
+                    <div class="protocol-desc" data-i18n="protoKillGainDesc">Bloquea el ajuste automático de volumen del micrófono (AGC)</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoKillGain" aria-label="Bloquear control de ganancia">
+                    <input type="checkbox" id="protoKillGain" aria-label="Bloquear Control de Ganancia" data-i18n-aria-label="protoKillGainLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Forzar Opus Estéreo (SDP)</div>
-                    <div class="protocol-desc">Fuerza estéreo CBR con la calidad seleccionada</div>
+                    <div class="protocol-label" data-i18n="protoSdpMungeLabel">Forzar Opus Alta Calidad (SDP)</div>
+                    <div class="protocol-desc" data-i18n="protoSdpMungeDesc">Fuerza Opus CBR en la calidad elegida con rollback automático</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoSdpMunge" aria-label="Forzar Opus estéreo SDP">
+                    <input type="checkbox" id="protoSdpMunge" aria-label="Forzar Opus Alta Calidad (SDP)" data-i18n-aria-label="protoSdpMungeLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Neutralizar Compresores</div>
-                    <div class="protocol-desc">Anula compresores dinámicos de audio (ratio 1:1)</div>
+                    <div class="protocol-label" data-i18n="protoCompressorKillLabel">Neutralizar Compresores</div>
+                    <div class="protocol-desc" data-i18n="protoCompressorKillDesc">Bloquea compresores Web Audio del micrófono en passthrough 1:1</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoCompressorKill" aria-label="Neutralizar compresores dinámicos">
+                    <input type="checkbox" id="protoCompressorKill" aria-label="Neutralizar Compresores" data-i18n-aria-label="protoCompressorKillLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Forzar Calidad en Grabaciones</div>
-                    <div class="protocol-desc">Fuerza la calidad seleccionada en grabaciones. Si está desactivado, la página decide la calidad.</div>
+                    <div class="protocol-label" data-i18n="protoMediaRecorderLabel">Forzar Calidad en Grabaciones</div>
+                    <div class="protocol-desc" data-i18n="protoMediaRecorderDesc">Aplica el bitrate elegido a MediaRecorder con fallback seguro</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoMediaRecorder" aria-label="Forzar calidad en grabaciones">
+                    <input type="checkbox" id="protoMediaRecorder" aria-label="Forzar Calidad en Grabaciones" data-i18n-aria-label="protoMediaRecorderLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item">
                 <div>
-                    <div class="protocol-label">Monitorear Procesadores de Audio</div>
-                    <div class="protocol-desc">Detecta y monitorea módulos de audio de terceros</div>
+                    <div class="protocol-label" data-i18n="protoDisplayMediaLabel">Audio Puro al Compartir Pantalla</div>
+                    <div class="protocol-desc" data-i18n="protoDisplayMediaDesc">Elimina filtros de eco, ruido y AGC en audio de pestaña o sistema</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoAudioWorklet" aria-label="Monitorear procesadores de audio">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="protocol-item">
-                <div>
-                    <div class="protocol-label">Bloquear Filtros al Compartir Pantalla</div>
-                    <div class="protocol-desc">Elimina filtros de audio del sistema en capturas</div>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="protoDisplayMedia" aria-label="Bloquear filtros al compartir pantalla">
+                    <input type="checkbox" id="protoDisplayMedia" aria-label="Audio Puro al Compartir Pantalla" data-i18n-aria-label="protoDisplayMediaLabel">
                     <span class="slider"></span>
                 </label>
             </div>
             <div class="protocol-item protocol-item--experimental">
                 <div>
-                    <div class="protocol-label">Encoded Transform <span class="badge-experimental">Experimental</span></div>
-                    <div class="protocol-desc">Fuerza passthrough en streams codificados. Puede romper llamadas E2EE (Meet/Discord).</div>
+                    <div class="protocol-label"><span data-i18n="protoForceStereoLabel">Forzar Estéreo en Nodos de Audio</span> <span class="badge-experimental" data-i18n="badgeExperimental">Experimental</span></div>
+                    <div class="protocol-desc" data-i18n="protoForceStereoDesc">Fuerza a nodos Web Audio del mic a mantener 2 canales. Apagado por defecto.</div>
                 </div>
                 <label class="switch">
-                    <input type="checkbox" id="protoEncodedTransform" aria-label="Forzar passthrough en Encoded Transform experimental">
-                    <span class="slider"></span>
-                </label>
-            </div>
-            <div class="protocol-item protocol-item--experimental">
-                <div>
-                    <div class="protocol-label">WorkletFetch <span class="badge-experimental">Experimental</span></div>
-                    <div class="protocol-desc">Intercepta módulos AudioWorklet y fuerza passthrough. Puede romper sitios.</div>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="protoWorkletFetch" aria-label="Forzar passthrough en WorkletFetch experimental">
+                    <input type="checkbox" id="protoForceStereoNode" aria-label="Forzar Estéreo en Nodos de Audio" data-i18n-aria-label="protoForceStereoLabel">
                     <span class="slider"></span>
                 </label>
             </div>
@@ -170,9 +150,10 @@
 
     <!-- Footer -->
     <div class="footer">
-        <button class="btn-link" id="btnOpenOptions">Abrir Opciones Avanzadas</button>
+        <button type="button" class="btn-link" id="btnOpenOptions" data-i18n="openAdvancedOptions">Abrir Opciones Avanzadas</button>
     </div>
 
+    <script src="i18n.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>
