@@ -10,7 +10,7 @@
         <div class="brand">
             <span class="brand-title">Raw Mic Enforcer</span>
         </div>
-        <span class="version">v2.5.0</span>
+        <span class="version">v2.7.0</span>
     </header>
 
     <!-- Switch Maestro -->
@@ -31,10 +31,20 @@
     <!-- Toggle por Sitio Actual -->
     <div class="site-card" id="siteCard">
         <div class="site-info">
-            <div class="site-label">Sitio Actual</div>
+            <div class="site-label">Sitio Actual <span class="profile-badge" id="siteProfileBadge" hidden>Perfil</span></div>
             <div class="site-domain" id="siteDomain">cargando...</div>
         </div>
         <button class="btn-site-toggle" id="btnSiteToggle">Excluir Sitio</button>
+    </div>
+
+    <!-- Indicador en Vivo del Micrófono -->
+    <div class="live-mic-card" id="liveMicCard">
+        <div class="live-mic-header">
+            <span class="site-label">Micrófono en Vivo</span>
+            <span class="live-mic-state" id="liveMicState">Inactivo</span>
+        </div>
+        <div class="live-mic-device" id="liveMicDevice">Sin micrófono activo en esta pestaña</div>
+        <div class="mic-pills" id="liveMicPills"></div>
     </div>
 
     <!-- Opciones Avanzadas -->
@@ -44,6 +54,17 @@
             <span class="accordion-icon">▼</span>
         </div>
         <div class="accordion-content">
+            <div class="protocol-item">
+                <div>
+                    <div class="protocol-label">Canales del Micrófono</div>
+                    <div class="protocol-desc">Auto respeta tu hardware; Mono evita audio solo en canal izquierdo</div>
+                </div>
+                <select id="channelModeSelect" class="select-control select-control--compact" aria-label="Canales del micrófono">
+                    <option value="auto">Auto</option>
+                    <option value="1">Mono (1ch)</option>
+                    <option value="2">Estéreo (2ch)</option>
+                </select>
+            </div>
             <div class="protocol-item">
                 <div>
                     <div class="protocol-label">Bloquear Cancelación de Eco</div>

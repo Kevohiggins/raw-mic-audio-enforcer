@@ -10,12 +10,13 @@
         <div class="brand">
             <span class="brand-title">Raw Mic Audio Enforcer — Opciones</span>
         </div>
-        <span class="version">v2.5.0</span>
+        <span class="version">v2.7.0</span>
     </header>
 
     <!-- Navegación de Pestañas -->
     <nav class="nav-tabs">
         <button class="tab-btn active" id="tabBtnGeneral">General</button>
+        <button class="tab-btn" id="tabBtnProfiles">Perfiles por Sitio</button>
         <button class="tab-btn" id="tabBtnBlacklist">Sitios Excluidos</button>
         <button class="tab-btn" id="tabBtnProtocolos">Protocolos</button>
         <button class="tab-btn" id="tabBtnAbout">Acerca del Autor</button>
@@ -44,13 +45,92 @@
                     <div class="protocol-label">Calidad de Audio</div>
                     <div class="protocol-desc">Define la tasa de bits (bitrate) máxima para todas las intercepciones de audio.</div>
                 </div>
-                <select id="bitrateSelect" aria-label="Calidad de Audio" style="background: var(--bg-main); color: var(--text-main); border: 1px solid var(--border-color); padding: 6px 12px; border-radius: var(--radius-sm); font-family: inherit; font-size: 13px; cursor: pointer;">
+                <select id="bitrateSelect" class="select-control" aria-label="Calidad de Audio">
                     <option value="64000">64 kbps (Baja - Voz estándar)</option>
                     <option value="128000">128 kbps (Normal - Excelente voz)</option>
                     <option value="192000">192 kbps (Alta - Podcasts)</option>
                     <option value="320000" selected>320 kbps (Estudio - Música/Reaper)</option>
                 </select>
             </div>
+
+            <div class="protocol-item">
+                <div>
+                    <div class="protocol-label">Canales del Micrófono</div>
+                    <div class="protocol-desc">Auto respeta la configuración nativa de tu micrófono. Mono evita que un mic mono suene solo a la izquierda.</div>
+                </div>
+                <select id="channelModeSelect" class="select-control" aria-label="Canales del Micrófono">
+                    <option value="auto" selected>Auto (Nativo del mic)</option>
+                    <option value="1">Mono (1 canal)</option>
+                    <option value="2">Estéreo (2 canales)</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="options-card">
+            <h2 class="options-title">Respaldo y Restauración</h2>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+                Exportá o importá tu configuración completa (incluyendo perfiles y lista negra) o volvé a los valores recomendados.
+            </p>
+            <div class="backup-actions">
+                <button class="btn-secondary" id="btnExportConfig">Exportar JSON</button>
+                <button class="btn-secondary" id="btnImportConfig">Importar JSON</button>
+                <input type="file" id="importFileInput" accept=".json,application/json" hidden>
+                <button class="btn-danger" id="btnResetDefaults">Restaurar valores por defecto</button>
+            </div>
+            <div class="backup-status" id="backupStatus" aria-live="polite"></div>
+        </div>
+    </div>
+
+    <!-- Pestaña 2: Perfiles por Sitio -->
+    <div class="tab-panel" id="panelProfiles">
+        <div class="options-card">
+            <h2 class="options-title">Perfiles por Sitio</h2>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+                Sobrescribí la configuración global para dominios específicos (por ejemplo, Meet sin SDP munging o Discord en calidad estudio).
+            </p>
+
+            <div class="preset-bar">
+                <button class="preset-btn" id="btnPresetMeet">Preset: Google Meet (Seguro)</button>
+                <button class="preset-btn" id="btnPresetDiscord">Preset: Discord (Estudio 320k)</button>
+            </div>
+
+            <div class="profile-form">
+                <div class="domain-input-group">
+                    <input type="text" id="profileDomain" class="input-domain" placeholder="ejemplo: meet.google.com" aria-label="Dominio del perfil">
+                    <button class="btn-add" id="btnSaveProfile">Guardar Perfil</button>
+                </div>
+
+                <div class="profile-grid">
+                    <label class="profile-field">
+                        <span>Bitrate</span>
+                        <select id="profileBitrate" class="select-control">
+                            <option value="">Usar global</option>
+                            <option value="64000">64 kbps</option>
+                            <option value="128000">128 kbps</option>
+                            <option value="192000">192 kbps</option>
+                            <option value="320000">320 kbps</option>
+                        </select>
+                    </label>
+                    <label class="profile-field">
+                        <span>Canales del Mic</span>
+                        <select id="profileChannelMode" class="select-control">
+                            <option value="">Usar global</option>
+                            <option value="auto">Auto (Nativo)</option>
+                            <option value="1">Mono (1ch)</option>
+                            <option value="2">Estéreo (2ch)</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="profile-toggles">
+                    <label><input type="checkbox" id="profileKillEcho" checked> Bloquear Eco</label>
+                    <label><input type="checkbox" id="profileKillNoise" checked> Bloquear Ruido</label>
+                    <label><input type="checkbox" id="profileKillGain" checked> Bloquear Ganancia</label>
+                    <label><input type="checkbox" id="profileSdpMunge" checked> Forzar Opus (SDP)</label>
+                </div>
+            </div>
+
+            <ul class="domain-list" id="profileList" style="margin-top: 14px;"></ul>
         </div>
     </div>
 

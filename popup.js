@@ -2,6 +2,8 @@ const DEFAULT_CONFIG = {
     enabled: true,
     blacklist: [],
     targetBitrate: 320000,
+    channelMode: 'auto',
+    siteProfiles: {},
     protocols: {
         killEcho: true,
         killNoise: true,
@@ -11,38 +13,46 @@ const DEFAULT_CONFIG = {
         mediaRecorder: true,
         audioWorklet: true,
         displayMedia: true,
-        encodedTransform: true,
-        workletFetch: false
+        encodedTransform: false,
+        workletFetch: false,
+        forceStereoNode: false
     }
 };
 
 let currentHostname = '';
 let currentUrl = '';
+let currentTabId = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     // 1. Obtener la pestaña activa
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         if (tabs && tabs[0] && tabs[0].url) {
+            currentTabId = tabs[0].id;
             try {
                 const url = new URL(tabs[0].url);
-                currentHostname = url.hostname;
+                currentHostname = url.hostname.toLowerCase();
                 currentUrl = tabs[0].url;
             } catch(e) {
                 currentHostname = '';
                 currentUrl = '';
             }
         }
-        updateSiteUI();
+        loadState();
+        queryLiveMicStatus();
     });
 
-    // 2. Cargar estado desde Storage
-    loadState();
-
-    // 3. Event Listeners
+    // 2. Event Listeners
     document.getElementById('masterToggle').addEventListener('change', (e) => {
         const enabled = e.target.checked;
         chrome.storage.local.set({ enabled: enabled }, () => {
             updateMasterUI(enabled);
+            setTimeout(queryLiveMicStatus, 150);
+        });
+    });
+
+    document.getElementById('channelModeSelect').addEventListener('change', (e) => {
+        chrome.storage.local.set({ channelMode: e.target.value }, () => {
+            setTimeout(queryLiveMicStatus, 150);
         });
     });
 
@@ -94,11 +104,14 @@ function loadState() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
         const enabled = items.enabled !== undefined ? items.enabled : true;
         const blacklist = items.blacklist || [];
-        const protocols = items.protocols || DEFAULT_CONFIG.protocols;
+        const protocols = Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {});
+        const channelMode = items.channelMode || 'auto';
+        const siteProfiles = items.siteProfiles || {};
 
         document.getElementById('masterToggle').checked = enabled;
+        document.getElementById('channelModeSelect').value = channelMode;
         updateMasterUI(enabled);
-        updateSiteUI(blacklist);
+        updateSiteUI(blacklist, siteProfiles);
 
         document.getElementById('protoKillEcho').checked = protocols.killEcho !== false;
         document.getElementById('protoKillNoise').checked = protocols.killNoise !== false;
@@ -108,7 +121,7 @@ function loadState() {
         document.getElementById('protoMediaRecorder').checked = !!protocols.mediaRecorder;
         document.getElementById('protoAudioWorklet').checked = protocols.audioWorklet !== false;
         document.getElementById('protoDisplayMedia').checked = protocols.displayMedia !== false;
-        document.getElementById('protoEncodedTransform').checked = protocols.encodedTransform !== false;
+        document.getElementById('protoEncodedTransform').checked = !!protocols.encodedTransform;
         document.getElementById('protoWorkletFetch').checked = !!protocols.workletFetch;
     });
 }
@@ -125,15 +138,15 @@ function updateMasterUI(enabled) {
     }
 }
 
-function updateSiteUI(blacklistArray) {
+function updateSiteUI(blacklistArray, siteProfiles) {
     const domainEl = document.getElementById('siteDomain');
     const btn = document.getElementById('btnSiteToggle');
+    const badge = document.getElementById('siteProfileBadge');
     
-    // Página del sistema: cualquier protocolo que no sea http o https
-    // (cubre chrome://, brave://, edge://, vivaldi://, opera://, file://, about:, etc.)
     if (!currentHostname || !currentUrl.startsWith('http')) {
         domainEl.textContent = 'Página del sistema';
         btn.style.display = 'none';
+        if (badge) badge.hidden = true;
         return;
     }
 
@@ -141,7 +154,17 @@ function updateSiteUI(blacklistArray) {
     domainEl.textContent = currentHostname;
 
     const checkList = blacklistArray || [];
-    const isExcluded = checkList.includes(currentHostname);
+    const isExcluded = checkList.some(d => {
+        const clean = (d || '').trim().toLowerCase();
+        return clean && (currentHostname === clean || currentHostname.endsWith('.' + clean));
+    });
+
+    const profiles = siteProfiles || {};
+    const hasProfile = Object.keys(profiles).some(d => {
+        const clean = d.trim().toLowerCase();
+        return clean && (currentHostname === clean || currentHostname.endsWith('.' + clean));
+    });
+    if (badge) badge.hidden = !hasProfile;
 
     if (isExcluded) {
         btn.textContent = 'Re-activar sitio';
@@ -152,18 +175,71 @@ function updateSiteUI(blacklistArray) {
     }
 }
 
+function queryLiveMicStatus() {
+    if (!currentTabId || !currentUrl.startsWith('http')) return;
+    try {
+        chrome.tabs.sendMessage(currentTabId, { type: 'RAW_MIC_GET_STATUS' }, (resp) => {
+            if (chrome.runtime.lastError || !resp) {
+                renderLiveMic(null);
+                return;
+            }
+            renderLiveMic(resp);
+        });
+    } catch(e) {
+        renderLiveMic(null);
+    }
+}
+
+function renderLiveMic(status) {
+    const card = document.getElementById('liveMicCard');
+    const stateEl = document.getElementById('liveMicState');
+    const deviceEl = document.getElementById('liveMicDevice');
+    const pillsEl = document.getElementById('liveMicPills');
+    if (!card) return;
+
+    pillsEl.innerHTML = '';
+    if (!status || !status.tracks || status.tracks.length === 0) {
+        card.classList.remove('live');
+        stateEl.textContent = 'Inactivo';
+        deviceEl.textContent = 'Sin micrófono activo en esta pestaña';
+        return;
+    }
+
+    const t = status.tracks[0];
+    card.classList.add('live');
+    stateEl.textContent = status.tracks.length > 1 ? status.tracks.length + ' tracks' : 'En uso';
+    deviceEl.textContent = t.label || 'Micrófono activo';
+
+    const pills = [];
+    if (t.sampleRate) pills.push({ text: Math.round(t.sampleRate / 1000) + ' kHz', ok: true });
+    if (t.channelCount) pills.push({ text: t.channelCount + ' ch', ok: true });
+    if (t.echoCancellation !== undefined) pills.push({ text: 'Eco ' + (t.echoCancellation ? 'ON' : 'OFF'), ok: !t.echoCancellation });
+    if (t.noiseSuppression !== undefined) pills.push({ text: 'Ruido ' + (t.noiseSuppression ? 'ON' : 'OFF'), ok: !t.noiseSuppression });
+    if (t.autoGainControl !== undefined) pills.push({ text: 'AGC ' + (t.autoGainControl ? 'ON' : 'OFF'), ok: !t.autoGainControl });
+
+    pills.forEach(p => {
+        const span = document.createElement('span');
+        span.className = 'mic-pill ' + (p.ok ? 'mic-pill--ok' : 'mic-pill--warn');
+        span.textContent = p.text;
+        pillsEl.appendChild(span);
+    });
+}
+
 function saveProtocols() {
-    const protocols = {
-        killEcho: document.getElementById('protoKillEcho').checked,
-        killNoise: document.getElementById('protoKillNoise').checked,
-        killGain: document.getElementById('protoKillGain').checked,
-        sdpMunge: document.getElementById('protoSdpMunge').checked,
-        compressorKill: document.getElementById('protoCompressorKill').checked,
-        mediaRecorder: document.getElementById('protoMediaRecorder').checked,
-        audioWorklet: document.getElementById('protoAudioWorklet').checked,
-        displayMedia: document.getElementById('protoDisplayMedia').checked,
-        encodedTransform: document.getElementById('protoEncodedTransform').checked,
-        workletFetch: document.getElementById('protoWorkletFetch').checked
-    };
-    chrome.storage.local.set({ protocols: protocols });
+    chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        const current = Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {});
+        const protocols = Object.assign(current, {
+            killEcho: document.getElementById('protoKillEcho').checked,
+            killNoise: document.getElementById('protoKillNoise').checked,
+            killGain: document.getElementById('protoKillGain').checked,
+            sdpMunge: document.getElementById('protoSdpMunge').checked,
+            compressorKill: document.getElementById('protoCompressorKill').checked,
+            mediaRecorder: document.getElementById('protoMediaRecorder').checked,
+            audioWorklet: document.getElementById('protoAudioWorklet').checked,
+            displayMedia: document.getElementById('protoDisplayMedia').checked,
+            encodedTransform: document.getElementById('protoEncodedTransform').checked,
+            workletFetch: document.getElementById('protoWorkletFetch').checked
+        });
+        chrome.storage.local.set({ protocols: protocols });
+    });
 }

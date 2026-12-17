@@ -3,6 +3,8 @@ const DEFAULT_CONFIG = {
     enabled: true,
     blacklist: [],
     targetBitrate: 320000,
+    channelMode: 'auto',
+    siteProfiles: {},
     protocols: {
         killEcho: true,
         killNoise: true,
@@ -12,7 +14,7 @@ const DEFAULT_CONFIG = {
         mediaRecorder: true,
         audioWorklet: true,
         displayMedia: true,
-        encodedTransform: true,
+        encodedTransform: false,
         workletFetch: false,
         forceStereoNode: false
     }
@@ -20,29 +22,51 @@ const DEFAULT_CONFIG = {
 
 function getHostName() {
     try {
-        return window.location.hostname;
+        return window.location.hostname.toLowerCase();
     } catch(e) {
         return '';
     }
+}
+
+function matchDomain(hostname, domain) {
+    const clean = (domain || '').trim().toLowerCase();
+    return Boolean(clean && (hostname === clean || hostname.endsWith('.' + clean)));
 }
 
 function checkIsActive(config) {
     if (!config.enabled) return false;
     const hostname = getHostName();
     if (!hostname) return true;
-    return !config.blacklist.some(domain => {
-        const clean = domain.trim().toLowerCase();
-        return clean && (hostname === clean || hostname.endsWith('.' + clean));
+    return !config.blacklist.some(domain => matchDomain(hostname, domain));
+}
+
+function resolveSiteProfile(siteProfiles, hostname) {
+    if (!siteProfiles || !hostname) return null;
+    // Prefer exact match, then longest matching parent domain
+    let bestKey = null;
+    Object.keys(siteProfiles).forEach(key => {
+        if (matchDomain(hostname, key)) {
+            if (!bestKey || key.length > bestKey.length) bestKey = key;
+        }
     });
+    return bestKey ? { domain: bestKey, profile: siteProfiles[bestKey] } : null;
 }
 
 function sendConfigToMainWorld() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
+        const hostname = getHostName();
+        const baseProtocols = Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {});
+        const matched = resolveSiteProfile(items.siteProfiles, hostname);
+        const prof = matched ? matched.profile : null;
+
         const config = {
             enabled: items.enabled !== undefined ? items.enabled : true,
             blacklist: items.blacklist || [],
-            targetBitrate: items.targetBitrate || 320000,
-            protocols: Object.assign({}, DEFAULT_CONFIG.protocols, items.protocols || {})
+            targetBitrate: (prof && prof.targetBitrate) || items.targetBitrate || 320000,
+            channelMode: (prof && prof.channelMode) || items.channelMode || 'auto',
+            protocols: prof && prof.protocols
+                ? Object.assign({}, baseProtocols, prof.protocols)
+                : baseProtocols
         };
 
         const isActive = checkIsActive(config);
@@ -52,6 +76,8 @@ function sendConfigToMainWorld() {
             config: {
                 isActive: isActive,
                 targetBitrate: config.targetBitrate,
+                channelMode: config.channelMode,
+                profileDomain: matched ? matched.domain : null,
                 protocols: config.protocols
             }
         }, '*');
@@ -68,9 +94,36 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
 });
 
-// Escuchar peticiones desde el MAIN world por si se cargó primero y pide el estado
+// Puente para consultar estado en vivo del micrófono desde el popup
+const pendingStatus = new Map();
+
 window.addEventListener('message', (event) => {
-    if (event && event.data && event.data.type === 'RAW_MIC_REQUEST_CONFIG') {
+    if (!event || !event.data) return;
+    if (event.data.type === 'RAW_MIC_REQUEST_CONFIG') {
         sendConfigToMainWorld();
+    } else if (event.data.type === 'RAW_MIC_STATUS_RESPONSE' && event.data.reqId) {
+        const resolver = pendingStatus.get(event.data.reqId);
+        if (resolver) {
+            pendingStatus.delete(event.data.reqId);
+            resolver(event.data.status);
+        }
+    }
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg && msg.type === 'RAW_MIC_GET_STATUS') {
+        const reqId = 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+        const timer = setTimeout(() => {
+            if (pendingStatus.has(reqId)) {
+                pendingStatus.delete(reqId);
+                sendResponse({ tracks: [], isActive: false });
+            }
+        }, 300);
+        pendingStatus.set(reqId, (status) => {
+            clearTimeout(timer);
+            sendResponse(status || { tracks: [], isActive: false });
+        });
+        window.postMessage({ type: 'RAW_MIC_GET_STATUS', reqId: reqId }, '*');
+        return true;
     }
 });

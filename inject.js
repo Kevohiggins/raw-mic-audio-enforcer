@@ -1,7 +1,7 @@
 (function() {
     // ============================================================
-    // RAW MIC AUDIO ENFORCER v2.5.1
-    // Intercepción dinámica de audio WebRTC / Web Audio.
+    // RAW MIC AUDIO ENFORCER v2.7.0
+    // Intercepción dinámica de audio WebRTC / Web Audio (solo micrófono).
     // ============================================================
     if (window.__rawMicEnforcerInjected) return;
     window.__rawMicEnforcerInjected = true;
@@ -18,6 +18,8 @@
     var currentConfig = {
         isActive: true,
         targetBitrate: 320000,
+        channelMode: 'auto',
+        profileDomain: null,
         protocols: {
             killEcho: true,
             killNoise: true,
@@ -27,13 +29,15 @@
             mediaRecorder: true,
             audioWorklet: true,
             displayMedia: true,
-            encodedTransform: true,
+            encodedTransform: false,
+            workletFetch: false,
             forceStereoNode: false
         }
     };
 
-    // Tracks de audio activos para re-aplicar filtros en tiempo real
+    // Tracks de audio locales activos y AudioContexts asociados al micrófono
     var activeTracks = [];
+    var micContexts = new WeakSet();
 
     function cleanupTracks() {
         activeTracks = activeTracks.filter(function(t) {
@@ -41,34 +45,65 @@
         });
     }
 
+    function applyChannelMode(obj) {
+        if (currentConfig.channelMode === '1') obj.channelCount = 1;
+        else if (currentConfig.channelMode === '2') obj.channelCount = 2;
+    }
+
     function reapplyFilters() {
         cleanupTracks();
-        if (activeTracks.length === 0) return;
+        if (!currentConfig.isActive || activeTracks.length === 0) return;
         var p = currentConfig.protocols;
-        var c = {};
-        ECHO_FILTERS.forEach(function(f) { c[f] = p.killEcho ? false : undefined; });
-        NOISE_FILTERS.forEach(function(f) { c[f] = p.killNoise ? false : undefined; });
-        GAIN_FILTERS.forEach(function(f) { c[f] = p.killGain ? false : undefined; });
-        // Limpiar las propiedades undefined
         var clean = {};
-        Object.keys(c).forEach(function(k) { if (c[k] !== undefined) clean[k] = c[k]; });
-        clean.channelCount = 2;
+        if (p.killEcho) ECHO_FILTERS.forEach(function(f) { clean[f] = false; });
+        if (p.killNoise) NOISE_FILTERS.forEach(function(f) { clean[f] = false; });
+        if (p.killGain) GAIN_FILTERS.forEach(function(f) { clean[f] = false; });
+        applyChannelMode(clean);
+        if (Object.keys(clean).length === 0) return;
         activeTracks.forEach(function(track) {
             try {
-                track.applyConstraints(clean);
+                var res = track.applyConstraints(clean);
+                if (res && typeof res.catch === 'function') res.catch(function() {});
             } catch(e) {}
         });
         console.log(LOG, 'Filtros re-aplicados en ' + activeTracks.length + ' track(s) activo(s).');
     }
 
-    // Escuchar actualizaciones dinámicas desde content.js
+    function getLiveMicStatus() {
+        cleanupTracks();
+        return {
+            isActive: !!currentConfig.isActive,
+            profileDomain: currentConfig.profileDomain || null,
+            channelMode: currentConfig.channelMode || 'auto',
+            targetBitrate: getTargetBitrate(),
+            tracks: activeTracks.map(function(t) {
+                var s = {};
+                try { s = t.getSettings ? t.getSettings() : {}; } catch(e) {}
+                return {
+                    label: t.label || 'Micrófono',
+                    sampleRate: s.sampleRate || null,
+                    channelCount: s.channelCount || null,
+                    echoCancellation: s.echoCancellation,
+                    noiseSuppression: s.noiseSuppression,
+                    autoGainControl: s.autoGainControl
+                };
+            })
+        };
+    }
+
+    // Escuchar actualizaciones dinámicas y consultas de estado desde content.js
     window.addEventListener('message', function(event) {
-        if (event && event.data && event.data.type === 'RAW_MIC_CONFIG_UPDATE') {
-            if (event.data.config) {
-                currentConfig = event.data.config;
-                console.log(LOG, 'Estado actualizado:', currentConfig);
-                reapplyFilters();
-            }
+        if (!event || !event.data) return;
+        if (event.data.type === 'RAW_MIC_CONFIG_UPDATE' && event.data.config) {
+            currentConfig = event.data.config;
+            console.log(LOG, 'Estado actualizado:', currentConfig);
+            reapplyFilters();
+        } else if (event.data.type === 'RAW_MIC_GET_STATUS' && event.data.reqId) {
+            window.postMessage({
+                type: 'RAW_MIC_STATUS_RESPONSE',
+                reqId: event.data.reqId,
+                status: getLiveMicStatus()
+            }, '*');
         }
     });
 
@@ -102,7 +137,7 @@
             if (p.killGain) filtersToKill = filtersToKill.concat(GAIN_FILTERS);
 
             filtersToKill.forEach(function(f) { constraints.audio[f] = false; });
-            constraints.audio.channelCount = 2;
+            applyChannelMode(constraints.audio);
 
             if (Array.isArray(constraints.audio.advanced)) {
                 constraints.audio.advanced.forEach(function(adv) {
@@ -121,9 +156,9 @@
     }
 
     // ============================================================
-    // 2. HELPER: SDP Munging — Forzar Opus a máxima calidad
-    // ============================================================
     // 2. HELPER: SDP Munging — Forzar Opus a máxima calidad en pistas locales
+    //    Preserva parámetros existentes y evita stereo=1 en sendrecv
+    //    (RFC 7587: stereo=1 indica preferencia de RECEPCIÓN, afectando audio entrante).
     // ============================================================
     function mungeAudioSection(section) {
         var m = section.match(/a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?/i);
@@ -131,22 +166,58 @@
 
         var pt = m[1];
         var br = getTargetBitrate();
-        var hq = 'minptime=10; maxaveragebitrate=' + br +
-                 '; stereo=1; sprop-stereo=1; usedtx=0; useinbandfec=1' +
-                 '; maxplaybackrate=48000; cbr=1';
+        var isSendOnly = /a=sendonly(\r?\n|$)/i.test(section);
 
-        var fmtpRe = new RegExp('a=fmtp:' + pt + '\\s[^\\r\\n]*');
-        if (fmtpRe.test(section)) {
-            section = section.replace(fmtpRe, 'a=fmtp:' + pt + ' ' + hq);
+        var fmtpRe = new RegExp('(a=fmtp:' + pt + '\\s)([^\\r\\n]*)');
+        var existing = {};
+        var order = [];
+
+        var fm = section.match(fmtpRe);
+        if (fm && fm[2]) {
+            fm[2].split(';').forEach(function(pair) {
+                var trimmed = pair.trim();
+                if (!trimmed) return;
+                var eq = trimmed.indexOf('=');
+                if (eq > 0) {
+                    var k = trimmed.slice(0, eq).trim();
+                    var v = trimmed.slice(eq + 1).trim();
+                    if (!(k in existing)) order.push(k);
+                    existing[k] = v;
+                }
+            });
+        }
+
+        function setParam(k, v) {
+            if (!(k in existing)) order.push(k);
+            existing[k] = String(v);
+        }
+
+        setParam('minptime', 10);
+        setParam('maxaveragebitrate', br);
+        setParam('usedtx', 0);
+        setParam('useinbandfec', 1);
+        setParam('cbr', 1);
+        if (currentConfig.channelMode !== '1') {
+            setParam('sprop-stereo', 1);
+            if (isSendOnly) setParam('stereo', 1);
         } else {
-            var mapRe = new RegExp('(a=rtpmap:' + pt + '[^\\r\\n]*\\r\\n)');
+            setParam('sprop-stereo', 0);
+            if (isSendOnly) setParam('stereo', 0);
+        }
+
+        var hq = order.map(function(k) { return k + '=' + existing[k]; }).join(';');
+
+        if (fmtpRe.test(section)) {
+            section = section.replace(fmtpRe, '$1' + hq);
+        } else {
+            var mapRe = new RegExp('(a=rtpmap:' + pt + '[^\\r\\n]*\\r?\\n)');
             section = section.replace(mapRe, '$1a=fmtp:' + pt + ' ' + hq + '\r\n');
         }
 
         // Eliminar límites de banda restrictivos en esta sección
-        section = section.replace(/b=AS:\d+\r\n/g, '');
-        section = section.replace(/b=TIAS:\d+\r\n/g, '');
-        section = section.replace(/b=CT:\d+\r\n/g, '');
+        section = section.replace(/b=AS:\d+\r?\n/g, '');
+        section = section.replace(/b=TIAS:\d+\r?\n/g, '');
+        section = section.replace(/b=CT:\d+\r?\n/g, '');
 
         return section;
     }
@@ -159,8 +230,8 @@
         for (var i = 0; i < parts.length; i++) {
             var part = parts[i];
             if (/^(\r?\n)?m=audio/i.test(part)) {
-                // NUNCA tocar secciones recvonly (audio que recibimos de otros usuarios)
-                if (!/a=recvonly(\r?\n|$)/i.test(part)) {
+                // NUNCA tocar secciones recvonly o inactive (audio entrante o inactivo)
+                if (!/a=(recvonly|inactive)(\r?\n|$)/i.test(part)) {
                     parts[i] = mungeAudioSection(part);
                 }
             }
@@ -211,12 +282,14 @@
                 }
             }
             return _gdm(c).then(function(stream) {
-                var audioTracks = stream.getAudioTracks();
-                audioTracks.forEach(function(t) {
-                    t.__rawMicLocal = true;
-                    activeTracks.push(t);
-                });
-                cleanupTracks();
+                if (currentConfig.isActive && currentConfig.protocols.displayMedia) {
+                    var audioTracks = stream.getAudioTracks();
+                    audioTracks.forEach(function(t) {
+                        t.__rawMicLocal = true;
+                        activeTracks.push(t);
+                    });
+                    cleanupTracks();
+                }
                 return stream;
             });
         };
@@ -256,11 +329,12 @@
 
         var _sld = proto.setLocalDescription;
         proto.setLocalDescription = function(desc) {
+            var args = Array.prototype.slice.call(arguments);
             if (currentConfig.isActive && currentConfig.protocols.sdpMunge && desc && desc.sdp) {
-                desc = { type: desc.type, sdp: mungeSDP(desc.sdp) };
-                console.log(LOG, 'SDP local modificado → Opus ' + (getTargetBitrate()/1000) + 'kbps stereo CBR.');
+                args[0] = { type: desc.type, sdp: mungeSDP(desc.sdp) };
+                console.log(LOG, 'SDP local modificado → Opus ' + (getTargetBitrate()/1000) + 'kbps CBR.');
             }
-            return _sld.apply(this, [desc]);
+            return _sld.apply(this, args);
         };
 
         // NOTA: setRemoteDescription NO se intercepta deliberadamente.
@@ -296,11 +370,12 @@
     if (window.RTCRtpSender && RTCRtpSender.prototype.setParameters) {
         var _sp = RTCRtpSender.prototype.setParameters;
         RTCRtpSender.prototype.setParameters = function(params) {
-            if (currentConfig.isActive && currentConfig.protocols.sdpMunge && params && params.encodings) {
+            var isAudio = this.track && this.track.kind === 'audio';
+            if (isAudio && currentConfig.isActive && currentConfig.protocols.sdpMunge && params && params.encodings) {
                 var br = getTargetBitrate();
                 params.encodings.forEach(function(enc) {
                     if (enc.maxBitrate !== undefined && enc.maxBitrate < br) {
-                        console.log(LOG, 'Bitrate ' + enc.maxBitrate + ' → ' + br);
+                        console.log(LOG, 'Bitrate audio ' + enc.maxBitrate + ' → ' + br);
                         enc.maxBitrate = br;
                     }
                 });
@@ -311,21 +386,19 @@
 
     // ============================================================
     // 8. RTCRtpSender — Encoded Transform API (Insertable Streams)
-    //    Sitios como Discord usan esto para procesar audio post-codec.
-    //    Lo interceptamos para forzar passthrough si el protocolo está activo.
+    //    Desactivado por defecto: Meet y Discord (E2EE) usan esto para
+    //    encriptación de paquetes, no para filtros de micrófono.
     // ============================================================
     if (window.RTCRtpSender && RTCRtpSender.prototype.createEncodedStreams) {
         var _ces = RTCRtpSender.prototype.createEncodedStreams;
         RTCRtpSender.prototype.createEncodedStreams = function() {
             var streams = _ces.apply(this, arguments);
-            if (currentConfig.isActive && currentConfig.protocols.encodedTransform) {
+            var isAudio = this.track && this.track.kind === 'audio';
+            if (isAudio && currentConfig.isActive && currentConfig.protocols.encodedTransform) {
                 try {
-                    // Pipe readable directamente a writable (passthrough sin procesamiento)
                     streams.readable.pipeTo(streams.writable);
-                    console.log(LOG, 'Encoded Transform interceptado → passthrough activado.');
-                } catch(e) {
-                    // Si el sitio ya conectó los streams, no hacemos nada
-                }
+                    console.log(LOG, 'Encoded Transform (audio) interceptado → passthrough activado.');
+                } catch(e) {}
             }
             return streams;
         };
@@ -355,7 +428,7 @@
                             });
                         });
                     }
-                    c.channelCount = 2;
+                    applyChannelMode(c);
                     console.log(LOG, 'applyConstraints interceptado en track local.');
                 }
             }
@@ -369,122 +442,77 @@
     if (window.MediaRecorder) {
         var _MR = window.MediaRecorder;
         window.MediaRecorder = function(stream, opts) {
-            opts = opts || {};
+            var finalOpts = opts ? Object.assign({}, opts) : {};
             if (currentConfig.isActive && currentConfig.protocols.mediaRecorder) {
-                opts.audioBitsPerSecond = getTargetBitrate();
+                finalOpts.audioBitsPerSecond = getTargetBitrate();
                 console.log(LOG, 'MediaRecorder → ' + (getTargetBitrate()/1000) + 'kbps.');
             }
-            return new _MR(stream, opts);
+            return new _MR(stream, finalOpts);
         };
         window.MediaRecorder.isTypeSupported = _MR.isTypeSupported;
         window.MediaRecorder.prototype = _MR.prototype;
     }
 
     // ============================================================
-    // 11. AudioContext — Compresores dinámicos (DynamicsCompressor)
+    // 11. AudioContext — Aislar Web Audio SOLO a contextos de micrófono
+    //     Nunca interferir con AudioContexts de reproducción / audio entrante.
     // ============================================================
     function patchCtx(Ctx) {
-        if (!Ctx || !Ctx.prototype || !Ctx.prototype.createDynamicsCompressor) return;
-        var _cc = Ctx.prototype.createDynamicsCompressor;
-        Ctx.prototype.createDynamicsCompressor = function() {
-            var node = _cc.apply(this, arguments);
-            if (currentConfig.isActive && currentConfig.protocols.compressorKill) {
+        if (!Ctx || !Ctx.prototype || Ctx.prototype.__rawMicPatched) return;
+        Ctx.prototype.__rawMicPatched = true;
+
+        if (Ctx.prototype.createMediaStreamSource) {
+            var _cmss = Ctx.prototype.createMediaStreamSource;
+            Ctx.prototype.createMediaStreamSource = function(stream) {
                 try {
-                    node.threshold.value = 0;
-                    node.knee.value = 0;
-                    node.ratio.value = 1;   // 1:1 = passthrough
-                    node.attack.value = 0;
-                    node.release.value = 0.25;
-                    console.log(LOG, 'DynamicsCompressor neutralizado.');
+                    if (stream && stream.getAudioTracks) {
+                        var hasLocalMic = stream.getAudioTracks().some(function(t) {
+                            return t.__rawMicLocal || activeTracks.indexOf(t) !== -1;
+                        });
+                        if (hasLocalMic) micContexts.add(this);
+                    }
                 } catch(e) {}
-            }
-            return node;
-        };
+                return _cmss.apply(this, arguments);
+            };
+        }
+
+        if (Ctx.prototype.createDynamicsCompressor) {
+            var _cc = Ctx.prototype.createDynamicsCompressor;
+            Ctx.prototype.createDynamicsCompressor = function() {
+                var node = _cc.apply(this, arguments);
+                if (currentConfig.isActive && currentConfig.protocols.compressorKill && micContexts.has(this)) {
+                    try {
+                        node.threshold.value = 0;
+                        node.knee.value = 0;
+                        node.ratio.value = 1;   // 1:1 = passthrough
+                        node.attack.value = 0;
+                        node.release.value = 0.25;
+                        console.log(LOG, 'DynamicsCompressor neutralizado (contexto de micrófono).');
+                    } catch(e) {}
+                }
+                return node;
+            };
+        }
     }
     patchCtx(window.AudioContext);
-    patchCtx(window.webkitAudioContext);
-
-    // ============================================================
-    // 12. AudioWorklet — Interceptar módulos de procesamiento custom
-    //     Sitios modernos registran sus procesadores de señal aquí.
-    //     Bloqueamos addModule para que los módulos se registren pero
-    //     avisamos en consola. El worklet en sí no se puede "desactivar"
-    //     sin romper el sitio, pero sí reemplazamos el AudioWorkletNode
-    //     para conectar un passthrough gain=1 si el protocolo está activo.
-    // ============================================================
-    function patchAudioWorklet(Ctx) {
-        if (!Ctx || !Ctx.prototype) return;
-
-        // Interceptar createGain para detectar si viene de nuestro passthrough
-        // y parchear AudioWorkletNode para forzar ganancia unitaria.
-        if (Ctx.prototype.createAudioWorkletNode || window.AudioWorkletNode) {
-            var _AWN = window.AudioWorkletNode;
-            if (_AWN) {
-                window.AudioWorkletNode = function(context, processorName, opts) {
-                    var node = new _AWN(context, processorName, opts);
-                    if (currentConfig.isActive && currentConfig.protocols.audioWorklet) {
-                        try {
-                            // Insertar un nodo de ganancia 1:1 después del worklet
-                            // para asegurar que no haya reducción de señal silenciosa
-                            var passthrough = context.createGain();
-                            passthrough.gain.value = 1.0;
-                            // No reconectamos el grafo (rompería el sitio),
-                            // pero logueamos el módulo detectado para diagnóstico
-                            console.log(LOG, 'AudioWorkletNode interceptado: "' + processorName + '" — señal monitoreada.');
-                        } catch(e) {}
-                    }
-                    return node;
-                };
-                // Copiar propiedades estáticas y prototipo
-                window.AudioWorkletNode.prototype = _AWN.prototype;
-                Object.getOwnPropertyNames(_AWN).forEach(function(prop) {
-                    try {
-                        if (prop !== 'prototype' && prop !== 'length' && prop !== 'name') {
-                            Object.defineProperty(window.AudioWorkletNode, prop,
-                                Object.getOwnPropertyDescriptor(_AWN, prop) || { value: _AWN[prop] }
-                            );
-                        }
-                    } catch(e) {}
-                });
-            }
-        }
-
-        // Interceptar AudioWorklet.addModule para loguear qué módulos se cargan
-        if (Ctx.prototype.audioWorklet !== undefined) {
-            var AudioWorkletProto = Object.getPrototypeOf(
-                (new (Ctx)({})).audioWorklet || {}
-            );
-            if (AudioWorkletProto && AudioWorkletProto.addModule) {
-                var _am = AudioWorkletProto.addModule;
-                AudioWorkletProto.addModule = function(url, opts) {
-                    if (currentConfig.isActive && currentConfig.protocols.audioWorklet) {
-                        console.log(LOG, 'AudioWorklet.addModule detectado: ' + url);
-                    }
-                    return _am.apply(this, arguments);
-                };
-            }
-        }
-    }
-
-    try {
-        patchAudioWorklet(window.AudioContext);
-        patchAudioWorklet(window.webkitAudioContext);
-    } catch(e) {
-        console.log(LOG, 'AudioWorklet patch parcial (contexto no instanciable en este momento).');
+    if (window.webkitAudioContext && window.webkitAudioContext !== window.AudioContext) {
+        patchCtx(window.webkitAudioContext);
     }
 
     // ============================================================
-    // 13. AudioWorklet.addModule — WorkletFetch (EXPERIMENTAL)
-    //     Intercepta la carga de módulos AudioWorklet, los descarga,
-    //     inyecta un wrapper de passthrough en registerProcessor y
-    //     los sirve como Blob URL. Fallback transparente ante CORS.
+    // 12 & 13. AudioWorklet.addModule — Monitoreo y WorkletFetch (EXPERIMENTAL)
+    //     Sin instanciar AudioContext en document_start y sin romper
+    //     subclases de AudioWorkletNode (Google Meet, Discord, etc.).
     // ============================================================
     if (window.AudioWorklet && AudioWorklet.prototype && AudioWorklet.prototype.addModule) {
         var _addModuleReal = AudioWorklet.prototype.addModule;
         AudioWorklet.prototype.addModule = function(url, opts) {
             var self = this;
+            if (currentConfig.isActive && currentConfig.protocols.audioWorklet) {
+                console.log(LOG, 'AudioWorklet.addModule detectado: ' + url);
+            }
             if (!currentConfig.isActive || !currentConfig.protocols.workletFetch) {
-                return _addModuleReal.apply(self, arguments);
+                return _addModuleReal.call(self, url, opts);
             }
             console.log(LOG, '[EXPERIMENTAL] WorkletFetch: interceptando módulo → ' + url);
             return fetch(url, { credentials: 'same-origin' })
@@ -493,9 +521,6 @@
                     return r.text();
                 })
                 .then(function(code) {
-                    // Prepend a registerProcessor interceptor that replaces
-                    // the processor's process() method with a direct passthrough.
-                    // Uses ES5 prototype mutation to work with both ES5 and ES6 class processors.
                     var passthroughPrefix = [
                         ';(function(){',
                         '  var __rp = (typeof registerProcessor !== "undefined") ? registerProcessor : null;',
@@ -523,33 +548,37 @@
                     var blob = new Blob([wrappedCode], { type: 'application/javascript' });
                     var blobUrl = URL.createObjectURL(blob);
                     console.log(LOG, '[EXPERIMENTAL] WorkletFetch: blob listo, cargando módulo parcheado.');
-                    return _addModuleReal.call(self, blobUrl, opts);
+                    return _addModuleReal.call(self, blobUrl, opts).then(function(res) {
+                        URL.revokeObjectURL(blobUrl);
+                        return res;
+                    }, function(err) {
+                        URL.revokeObjectURL(blobUrl);
+                        throw err;
+                    });
                 })
                 .catch(function(e) {
-                    // Fallback transparente: CORS, red, etc. No se rompe el sitio.
                     console.warn(LOG, '[EXPERIMENTAL] WorkletFetch fallback (sin interceptar): ' + e.message);
-                    return _addModuleReal.apply(self, arguments);
+                    return _addModuleReal.call(self, url, opts);
                 });
         };
     }
 
     // ============================================================
-    // 14. AudioNode — Forzar Estéreo (EXPERIMENTAL)
-    //     Intercepta channelCount y channelCountMode para obligar
-    //     a los nodos de Web Audio a procesar en estéreo.
+    // 14. AudioNode — Forzar Estéreo (EXPERIMENTAL, solo contexto de mic)
     // ============================================================
     if (window.AudioNode && AudioNode.prototype) {
         try {
-            var _cc = Object.getOwnPropertyDescriptor(AudioNode.prototype, 'channelCount');
-            var _ccm = Object.getOwnPropertyDescriptor(AudioNode.prototype, 'channelCountMode');
+            var _ccDesc = Object.getOwnPropertyDescriptor(AudioNode.prototype, 'channelCount');
+            var _ccmDesc = Object.getOwnPropertyDescriptor(AudioNode.prototype, 'channelCountMode');
 
-            if (_cc && _cc.set) {
-                var _ccSet = _cc.set;
+            if (_ccDesc && _ccDesc.set) {
+                var _ccSet = _ccDesc.set;
                 Object.defineProperty(AudioNode.prototype, 'channelCount', {
-                    get: function() { return _cc.get.call(this); },
+                    get: function() { return _ccDesc.get.call(this); },
                     set: function(val) {
-                        if (currentConfig.isActive && currentConfig.protocols.forceStereoNode && val === 1) {
-                            console.log(LOG, '[EXPERIMENTAL] channelCount interceptado: forzando 2 canales en lugar de ' + val);
+                        if (currentConfig.isActive && currentConfig.protocols.forceStereoNode &&
+                            this.context && micContexts.has(this.context) && val === 1) {
+                            console.log(LOG, '[EXPERIMENTAL] channelCount interceptado (mic): forzando 2 canales');
                             val = 2;
                         }
                         _ccSet.call(this, val);
@@ -558,12 +587,13 @@
                 });
             }
 
-            if (_ccm && _ccm.set) {
-                var _ccmSet = _ccm.set;
+            if (_ccmDesc && _ccmDesc.set) {
+                var _ccmSet = _ccmDesc.set;
                 Object.defineProperty(AudioNode.prototype, 'channelCountMode', {
-                    get: function() { return _ccm.get.call(this); },
+                    get: function() { return _ccmDesc.get.call(this); },
                     set: function(val) {
-                        if (currentConfig.isActive && currentConfig.protocols.forceStereoNode) {
+                        if (currentConfig.isActive && currentConfig.protocols.forceStereoNode &&
+                            this.context && micContexts.has(this.context)) {
                             val = 'explicit';
                         }
                         _ccmSet.call(this, val);
@@ -577,7 +607,7 @@
     }
 
     console.log(
-        '%c' + LOG + ' v2.5.0 — Protección de Audio Inicializada (MAIN world)',
+        '%c' + LOG + ' v2.7.0 — Protección de Audio Inicializada (MAIN world)',
         'color: #00ff88; font-weight: bold; font-size: 13px;'
     );
 })();
