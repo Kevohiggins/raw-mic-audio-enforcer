@@ -1,6 +1,6 @@
 (function() {
     // ============================================================
-    // RAW MIC AUDIO ENFORCER v2.7.1
+    // RAW MIC AUDIO ENFORCER v2.8.0
     // Intercepción dinámica de audio WebRTC / Web Audio (solo micrófono).
     // ============================================================
     if (window.__rawMicEnforcerInjected) return;
@@ -38,11 +38,21 @@
     // Tracks de audio locales activos y AudioContexts asociados al micrófono
     var activeTracks = [];
     var micContexts = new WeakSet();
+    var ctxCompressors = new WeakMap();
 
     function cleanupTracks() {
         activeTracks = activeTracks.filter(function(t) {
             return t && t.readyState === 'live';
         });
+    }
+
+    function notifyLiveStatus() {
+        try {
+            window.postMessage({
+                type: 'RAW_MIC_LIVE_UPDATE',
+                status: getLiveMicStatus()
+            }, '*');
+        } catch(e) {}
     }
 
     function trackLocalAudio(t) {
@@ -51,28 +61,55 @@
         if (activeTracks.indexOf(t) === -1) {
             activeTracks.push(t);
         }
+        if (!t.__rawMicEndedHooked && typeof t.addEventListener === 'function') {
+            t.__rawMicEndedHooked = true;
+            t.addEventListener('ended', function() {
+                cleanupTracks();
+                notifyLiveStatus();
+            });
+        }
         cleanupTracks();
+        notifyLiveStatus();
     }
 
     function applyChannelMode(obj) {
-        if (currentConfig.channelMode === '1') obj.channelCount = 1;
-        else if (currentConfig.channelMode === '2') obj.channelCount = 2;
+        if (currentConfig.channelMode === '1') obj.channelCount = { ideal: 1 };
+        else if (currentConfig.channelMode === '2') obj.channelCount = { ideal: 2 };
     }
 
     function reapplyFilters() {
         cleanupTracks();
-        if (!currentConfig.isActive || activeTracks.length === 0) return;
+        if (!currentConfig.isActive || activeTracks.length === 0) {
+            notifyLiveStatus();
+            return;
+        }
         var p = currentConfig.protocols;
         var clean = {};
         if (p.killEcho) ECHO_FILTERS.forEach(function(f) { clean[f] = false; });
         if (p.killNoise) NOISE_FILTERS.forEach(function(f) { clean[f] = false; });
         if (p.killGain) GAIN_FILTERS.forEach(function(f) { clean[f] = false; });
         applyChannelMode(clean);
-        if (Object.keys(clean).length === 0) return;
+        if (Object.keys(clean).length === 0) {
+            notifyLiveStatus();
+            return;
+        }
         activeTracks.forEach(function(track) {
             try {
                 var res = track.applyConstraints(clean);
-                if (res && typeof res.catch === 'function') res.catch(function() {});
+                if (res && typeof res.then === 'function') {
+                    res.then(notifyLiveStatus, function() {
+                        // Fallback estándar si un driver rechaza keys goog*
+                        var std = {};
+                        if (p.killEcho) std.echoCancellation = false;
+                        if (p.killNoise) { std.noiseSuppression = false; std.voiceIsolation = false; }
+                        if (p.killGain) std.autoGainControl = false;
+                        applyChannelMode(std);
+                        try {
+                            var r2 = track.applyConstraints(std);
+                            if (r2 && typeof r2.then === 'function') r2.then(notifyLiveStatus, notifyLiveStatus);
+                        } catch(e2) {}
+                    });
+                }
             } catch(e) {}
         });
         console.log(LOG, 'Filtros re-aplicados en ' + activeTracks.length + ' track(s) activo(s).');
@@ -119,48 +156,92 @@
     // Solicitar estado a content.js inmediatamente
     window.postMessage({ type: 'RAW_MIC_REQUEST_CONFIG' }, '*');
 
-    // Grupos de filtros separados por categoría
-    var ECHO_FILTERS = ['echoCancellation', 'googEchoCancellation'];
+    // Grupos de filtros separados por categoría (W3C estándar + Chromium legacy)
+    var ECHO_FILTERS = ['echoCancellation', 'googEchoCancellation',
+        'googExperimentalEchoCancellation', 'googDAEchoCancellation'];
     var NOISE_FILTERS = ['noiseSuppression', 'googNoiseSuppression',
-        'googHighpassFilter', 'googNoiseReduction',
-        'googTypingNoiseDetection', 'googBeamforming', 'voiceIsolation'];
-    var GAIN_FILTERS = ['autoGainControl', 'googAutoGainControl', 'googAudioMirroring'];
+        'googExperimentalNoiseSuppression', 'googHighpassFilter',
+        'googNoiseReduction', 'googTypingNoiseDetection', 'googBeamforming', 'voiceIsolation'];
+    var GAIN_FILTERS = ['autoGainControl', 'googAutoGainControl',
+        'googExperimentalAutoGainControl', 'googAudioMirroring', 'googDucking'];
 
-    // ============================================================
-    // 1. HELPER: Desactivar filtros según la configuración individual
-    // ============================================================
-    function killFilters(constraints) {
-        if (!currentConfig.isActive) return;
+    function getFiltersToKill(standardOnly) {
         var p = currentConfig.protocols;
-        if (!p.killEcho && !p.killNoise && !p.killGain) return;
-        if (!constraints || !constraints.audio) return;
-
-        if (constraints.audio === true) {
-            constraints.audio = {};
+        var list = [];
+        if (standardOnly) {
+            if (p.killEcho) list.push('echoCancellation');
+            if (p.killNoise) list.push('noiseSuppression', 'voiceIsolation');
+            if (p.killGain) list.push('autoGainControl');
+            return list;
         }
+        if (p.killEcho) list = list.concat(ECHO_FILTERS);
+        if (p.killNoise) list = list.concat(NOISE_FILTERS);
+        if (p.killGain) list = list.concat(GAIN_FILTERS);
+        return list;
+    }
 
-        if (typeof constraints.audio === 'object') {
-            var filtersToKill = [];
-            if (p.killEcho) filtersToKill = filtersToKill.concat(ECHO_FILTERS);
-            if (p.killNoise) filtersToKill = filtersToKill.concat(NOISE_FILTERS);
-            if (p.killGain) filtersToKill = filtersToKill.concat(GAIN_FILTERS);
+    // ============================================================
+    // 1. HELPER: Clonar y desactivar filtros (soporta W3C, advanced, mandatory y optional)
+    // ============================================================
+    function sanitizeAudioObject(audioObj, standardOnly) {
+        var filtersToKill = getFiltersToKill(standardOnly);
+        var cloned = (audioObj === true) ? {} : Object.assign({}, audioObj);
 
-            filtersToKill.forEach(function(f) { constraints.audio[f] = false; });
-            applyChannelMode(constraints.audio);
+        if (filtersToKill.length > 0) {
+            filtersToKill.forEach(function(f) { cloned[f] = false; });
 
-            if (Array.isArray(constraints.audio.advanced)) {
-                constraints.audio.advanced.forEach(function(adv) {
+            if (Array.isArray(cloned.advanced)) {
+                cloned.advanced = cloned.advanced.map(function(adv) {
+                    if (!adv || typeof adv !== 'object') return adv;
+                    var copy = Object.assign({}, adv);
                     filtersToKill.forEach(function(f) {
-                        if (adv[f] !== undefined) adv[f] = false;
+                        if (copy[f] !== undefined) copy[f] = false;
                     });
+                    return copy;
                 });
             }
 
-            var killed = [];
-            if (p.killEcho) killed.push('eco');
-            if (p.killNoise) killed.push('ruido');
-            if (p.killGain) killed.push('ganancia');
-            console.log(LOG, 'Filtros bloqueados: ' + killed.join(', '));
+            if (cloned.mandatory && typeof cloned.mandatory === 'object') {
+                var mand = Object.assign({}, cloned.mandatory);
+                filtersToKill.forEach(function(f) {
+                    if (mand[f] !== undefined) mand[f] = false;
+                });
+                cloned.mandatory = mand;
+            }
+
+            if (Array.isArray(cloned.optional)) {
+                cloned.optional = cloned.optional.map(function(opt) {
+                    if (!opt || typeof opt !== 'object') return opt;
+                    var copy = Object.assign({}, opt);
+                    filtersToKill.forEach(function(f) {
+                        if (copy[f] !== undefined) copy[f] = false;
+                    });
+                    return copy;
+                });
+            }
+        }
+
+        applyChannelMode(cloned);
+        return cloned;
+    }
+
+    function buildSanitizedConstraints(constraints, standardOnly) {
+        if (!currentConfig.isActive) return constraints;
+        if (!constraints || !constraints.audio) return constraints;
+        var p = currentConfig.protocols;
+        if (!p.killEcho && !p.killNoise && !p.killGain && currentConfig.channelMode === 'auto') {
+            return constraints;
+        }
+        var out = Object.assign({}, constraints);
+        out.audio = sanitizeAudioObject(constraints.audio, standardOnly);
+        return out;
+    }
+
+    function killFilters(constraints) {
+        if (!currentConfig.isActive || !constraints || !constraints.audio) return;
+        var sanitized = buildSanitizedConstraints(constraints, false);
+        if (sanitized !== constraints) {
+            try { constraints.audio = sanitized.audio; } catch(e) {}
         }
     }
 
@@ -250,23 +331,33 @@
     }
 
     // ============================================================
-    // 3. getUserMedia — API moderna
+    // 3. getUserMedia — API moderna (con fallback ante OverconstrainedError)
     // ============================================================
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         var _gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices.getUserMedia = function(c) {
-            killFilters(c);
-            if (currentConfig.isActive) {
-                console.log(LOG, 'getUserMedia interceptado.', c);
+            var orig = c;
+            var modified = buildSanitizedConstraints(c, false);
+            if (currentConfig.isActive && modified && modified.audio) {
+                console.log(LOG, 'getUserMedia interceptado.', modified);
             }
-            return _gum(c).then(function(stream) {
-                var audioTracks = stream.getAudioTracks();
-                audioTracks.forEach(function(t) {
-                    t.__rawMicLocal = true;
-                    activeTracks.push(t);
-                });
-                cleanupTracks();
+            var onStream = function(stream) {
+                stream.getAudioTracks().forEach(trackLocalAudio);
                 return stream;
+            };
+            return _gum(modified).then(onStream, function(err) {
+                if (err && err.name === 'OverconstrainedError' && modified !== orig) {
+                    console.warn(LOG, 'OverconstrainedError — reintentando con constraints W3C estándar.');
+                    var std = buildSanitizedConstraints(orig, true);
+                    return _gum(std).then(onStream, function(err2) {
+                        if (err2 && err2.name === 'OverconstrainedError') {
+                            console.warn(LOG, 'OverconstrainedError persistente — usando constraints originales.');
+                            return _gum(orig).then(onStream);
+                        }
+                        throw err2;
+                    });
+                }
+                throw err;
             });
         };
     }
@@ -277,27 +368,14 @@
     if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         var _gdm = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices.getDisplayMedia = function(c) {
-            if (currentConfig.isActive && currentConfig.protocols.displayMedia) {
-                c = c || {};
-                if (c.audio === true) c.audio = {};
-                if (typeof c.audio === 'object') {
-                    var p = currentConfig.protocols;
-                    var filtersToKill = [];
-                    if (p.killEcho) filtersToKill = filtersToKill.concat(ECHO_FILTERS);
-                    if (p.killNoise) filtersToKill = filtersToKill.concat(NOISE_FILTERS);
-                    if (p.killGain) filtersToKill = filtersToKill.concat(GAIN_FILTERS);
-                    filtersToKill.forEach(function(f) { c.audio[f] = false; });
-                    console.log(LOG, 'getDisplayMedia interceptado — filtros de audio del sistema bloqueados.');
-                }
+            var req = c;
+            if (currentConfig.isActive && currentConfig.protocols.displayMedia && c && c.audio) {
+                req = buildSanitizedConstraints(c, false);
+                console.log(LOG, 'getDisplayMedia interceptado — filtros de audio del sistema bloqueados.');
             }
-            return _gdm(c).then(function(stream) {
+            return _gdm(req).then(function(stream) {
                 if (currentConfig.isActive && currentConfig.protocols.displayMedia) {
-                    var audioTracks = stream.getAudioTracks();
-                    audioTracks.forEach(function(t) {
-                        t.__rawMicLocal = true;
-                        activeTracks.push(t);
-                    });
-                    cleanupTracks();
+                    stream.getAudioTracks().forEach(trackLocalAudio);
                 }
                 return stream;
             });
@@ -311,21 +389,17 @@
         if (navigator[fn]) {
             var _orig = navigator[fn].bind(navigator);
             navigator[fn] = function(c, ok, err) {
-                killFilters(c);
+                var modified = buildSanitizedConstraints(c, false);
                 if (currentConfig.isActive) {
                     console.log(LOG, fn + ' legacy interceptado.');
                 }
                 var wrappedOk = function(stream) {
                     if (stream && stream.getAudioTracks) {
-                        stream.getAudioTracks().forEach(function(t) {
-                            t.__rawMicLocal = true;
-                            activeTracks.push(t);
-                        });
-                        cleanupTracks();
+                        stream.getAudioTracks().forEach(trackLocalAudio);
                     }
                     if (typeof ok === 'function') ok(stream);
                 };
-                return _orig(c, wrappedOk, err);
+                return _orig(modified, wrappedOk, err);
             };
         }
     });
@@ -381,10 +455,29 @@
                 return _at.apply(this, arguments);
             };
         }
+
+        if (proto.addTransceiver) {
+            var _atr = proto.addTransceiver;
+            proto.addTransceiver = function(trackOrKind, init) {
+                if (trackOrKind && typeof trackOrKind === 'object' && trackOrKind.kind === 'audio') {
+                    trackLocalAudio(trackOrKind);
+                }
+                if (currentConfig.isActive && currentConfig.protocols.sdpMunge &&
+                    init && Array.isArray(init.sendEncodings) &&
+                    (trackOrKind === 'audio' || (trackOrKind && trackOrKind.kind === 'audio'))) {
+                    var br = getTargetBitrate();
+                    init.sendEncodings.forEach(function(enc) {
+                        if (enc.maxBitrate !== undefined && enc.maxBitrate < br) enc.maxBitrate = br;
+                        if (enc.dtx === 'enabled') enc.dtx = 'disabled';
+                    });
+                }
+                return _atr.apply(this, arguments);
+            };
+        }
     }
 
     // ============================================================
-    // 7. RTCRtpSender.setParameters()
+    // 7. RTCRtpSender.setParameters() & replaceTrack()
     // ============================================================
     if (window.RTCRtpSender && RTCRtpSender.prototype.setParameters) {
         var _sp = RTCRtpSender.prototype.setParameters;
@@ -397,9 +490,22 @@
                         console.log(LOG, 'Bitrate audio ' + enc.maxBitrate + ' → ' + br);
                         enc.maxBitrate = br;
                     }
+                    if (enc.dtx === 'enabled') {
+                        enc.dtx = 'disabled';
+                    }
                 });
             }
             return _sp.apply(this, arguments);
+        };
+    }
+
+    if (window.RTCRtpSender && RTCRtpSender.prototype.replaceTrack) {
+        var _rt = RTCRtpSender.prototype.replaceTrack;
+        RTCRtpSender.prototype.replaceTrack = function(newTrack) {
+            if (newTrack && newTrack.kind === 'audio') {
+                trackLocalAudio(newTrack);
+            }
+            return _rt.apply(this, arguments);
         };
     }
 
@@ -424,8 +530,24 @@
     }
 
     // ============================================================
-    // 9. MediaStreamTrack.applyConstraints()
+    // 9. MediaStream.clone(), MediaStreamTrack.clone() & applyConstraints()
     // ============================================================
+    if (window.MediaStream && MediaStream.prototype.clone) {
+        var _msClone = MediaStream.prototype.clone;
+        MediaStream.prototype.clone = function() {
+            var clonedStream = _msClone.apply(this, arguments);
+            try {
+                var hadLocal = this.getAudioTracks().some(function(t) {
+                    return t.__rawMicLocal || activeTracks.indexOf(t) !== -1;
+                });
+                if (hadLocal && clonedStream && clonedStream.getAudioTracks) {
+                    clonedStream.getAudioTracks().forEach(trackLocalAudio);
+                }
+            } catch(e) {}
+            return clonedStream;
+        };
+    }
+
     if (window.MediaStreamTrack && MediaStreamTrack.prototype.clone) {
         var _clone = MediaStreamTrack.prototype.clone;
         MediaStreamTrack.prototype.clone = function() {
@@ -441,28 +563,19 @@
         var _ac = MediaStreamTrack.prototype.applyConstraints;
         MediaStreamTrack.prototype.applyConstraints = function(c) {
             var isLocal = this.__rawMicLocal || (activeTracks.indexOf(this) !== -1);
+            var req = c;
             if (currentConfig.isActive && this.kind === 'audio' && isLocal && c) {
                 var pr = currentConfig.protocols;
-                if (pr.killEcho || pr.killNoise || pr.killGain) {
-                    var filtersToKill = [];
-                    if (pr.killEcho) filtersToKill = filtersToKill.concat(ECHO_FILTERS);
-                    if (pr.killNoise) filtersToKill = filtersToKill.concat(NOISE_FILTERS);
-                    if (pr.killGain) filtersToKill = filtersToKill.concat(GAIN_FILTERS);
-                    filtersToKill.forEach(function(f) {
-                        if (c[f] !== undefined) c[f] = false;
-                    });
-                    if (Array.isArray(c.advanced)) {
-                        c.advanced.forEach(function(adv) {
-                            filtersToKill.forEach(function(f) {
-                                if (adv[f] !== undefined) adv[f] = false;
-                            });
-                        });
-                    }
-                    applyChannelMode(c);
+                if (pr.killEcho || pr.killNoise || pr.killGain || currentConfig.channelMode !== 'auto') {
+                    req = sanitizeAudioObject(c, false);
                     console.log(LOG, 'applyConstraints interceptado en track local.');
                 }
             }
-            return _ac.apply(this, arguments);
+            var res = _ac.call(this, req);
+            if (isLocal && res && typeof res.then === 'function') {
+                res.then(notifyLiveStatus, function() {});
+            }
+            return res;
         };
     }
 
@@ -485,8 +598,20 @@
 
     // ============================================================
     // 11. AudioContext — Aislar Web Audio SOLO a contextos de micrófono
-    //     Nunca interferir con AudioContexts de reproducción / audio entrante.
+    //     Neutraliza compresores creados antes o después de conectar el mic,
+    //     sin tocar jamás AudioContexts de reproducción / audio entrante.
     // ============================================================
+    function neutralizeCompressor(node) {
+        try {
+            node.threshold.value = 0;
+            node.knee.value = 0;
+            node.ratio.value = 1;   // 1:1 = passthrough
+            node.attack.value = 0;
+            node.release.value = 0.25;
+            console.log(LOG, 'DynamicsCompressor neutralizado (contexto de micrófono).');
+        } catch(e) {}
+    }
+
     function patchCtx(Ctx) {
         if (!Ctx || !Ctx.prototype || Ctx.prototype.__rawMicPatched) return;
         Ctx.prototype.__rawMicPatched = true;
@@ -499,7 +624,13 @@
                         var hasLocalMic = stream.getAudioTracks().some(function(t) {
                             return t.__rawMicLocal || activeTracks.indexOf(t) !== -1;
                         });
-                        if (hasLocalMic) micContexts.add(this);
+                        if (hasLocalMic) {
+                            micContexts.add(this);
+                            if (currentConfig.isActive && currentConfig.protocols.compressorKill) {
+                                var pending = ctxCompressors.get(this);
+                                if (pending) pending.forEach(neutralizeCompressor);
+                            }
+                        }
                     }
                 } catch(e) {}
                 return _cmss.apply(this, arguments);
@@ -510,15 +641,11 @@
             var _cc = Ctx.prototype.createDynamicsCompressor;
             Ctx.prototype.createDynamicsCompressor = function() {
                 var node = _cc.apply(this, arguments);
+                var list = ctxCompressors.get(this);
+                if (!list) { list = []; ctxCompressors.set(this, list); }
+                list.push(node);
                 if (currentConfig.isActive && currentConfig.protocols.compressorKill && micContexts.has(this)) {
-                    try {
-                        node.threshold.value = 0;
-                        node.knee.value = 0;
-                        node.ratio.value = 1;   // 1:1 = passthrough
-                        node.attack.value = 0;
-                        node.release.value = 0.25;
-                        console.log(LOG, 'DynamicsCompressor neutralizado (contexto de micrófono).');
-                    } catch(e) {}
+                    neutralizeCompressor(node);
                 }
                 return node;
             };
@@ -637,7 +764,7 @@
     }
 
     console.log(
-        '%c' + LOG + ' v2.7.1 — Protección de Audio Inicializada (MAIN world)',
+        '%c' + LOG + ' v2.8.0 — Protección de Audio Inicializada (MAIN world)',
         'color: #00ff88; font-weight: bold; font-size: 13px;'
     );
 })();
