@@ -98,14 +98,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('profileDomain').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') saveSiteProfile();
     });
-    document.getElementById('btnPresetMeet').addEventListener('click', () => {
-        fillProfileForm('meet.google.com', {
-            targetBitrate: '',
-            channelMode: 'auto',
-            protocols: { killEcho: true, killNoise: true, killGain: true, sdpMunge: false }
-        });
-        setProfileStatus(tr('profilePresetLoaded', 'Preset cargado — hacé clic en Guardar Perfil para aplicarlo.'));
-    });
     document.getElementById('btnPresetDiscord').addEventListener('click', () => {
         fillProfileForm('discord.com', {
             targetBitrate: '320000',

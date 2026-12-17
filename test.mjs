@@ -730,6 +730,7 @@ test('mungeSDP preserves existing fmtp/minptime, never adds stereo=1 on sendrecv
     assert.match(sendRecvAudio, /customparam=abc/);
     assert.match(sendRecvAudio, /minptime=20/, 'Existing minptime must be preserved');
     assert.match(sendRecvAudio, /maxaveragebitrate=320000/);
+    assert.doesNotMatch(sendRecvAudio, /(^|;)cbr=1/, 'Opus should remain adaptive VBR without forced cbr=1');
     assert.match(sendRecvAudio, /sprop-stereo=1/);
     assert.doesNotMatch(sendRecvAudio, /(^|;)stereo=1/);
     assert.doesNotMatch(sendRecvAudio, /b=AS:64/);
@@ -1225,7 +1226,7 @@ test('legacy 3-arg setLocalDescription(offer, ok, err) performs single rollback 
     // Tamper Array.prototype.map AND Object.prototype inside the live VM context after document_start
     vm.runInContext(`
         Array.prototype.map = function() { throw new Error('tampered map'); };
-        Object.prototype.cbr = 'poisoned';
+        Object.prototype.usedtx = 'poisoned';
     `, ctx);
     const stream = await vm.runInContext(`
         navigator.mediaDevices.getUserMedia({
@@ -1235,9 +1236,9 @@ test('legacy 3-arg setLocalDescription(offer, ok, err) performs single rollback 
     assert.equal(stream.constraints.audio.echoCancellation, false);
     assert.equal(stream.constraints.audio.advanced[0].noiseSuppression, false);
 
-    // mungeSDP also remains immune to Object.prototype.cbr pollution
+    // mungeSDP also remains immune to Object.prototype.usedtx pollution
     const offer2 = await pc.createOffer();
-    assert.match(offer2.sdp, /cbr=1/);
+    assert.match(offer2.sdp, /usedtx=0/);
     assert.doesNotMatch(offer2.sdp, /poisoned/);
 });
 

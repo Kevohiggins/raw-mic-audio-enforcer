@@ -687,12 +687,11 @@
                 existing[key] = String(val);
             };
 
-            // Preservar minptime si el sitio ya especificó uno (evita forzar 10ms donde pidieron 20ms)
+            // Preservar minptime si el sitio ya especificó uno y usar Opus VBR adaptativo (sin cbr=1 fijo)
             if (!('minptime' in existing)) setParam('minptime', 10);
             setParam('maxaveragebitrate', br);
             setParam('usedtx', 0);
             setParam('useinbandfec', 1);
-            setParam('cbr', 1);
             if (currentConfig.channelMode !== '1') {
                 setParam('sprop-stereo', 1);
                 if (isSendOnly) setParam('stereo', 1);
