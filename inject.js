@@ -1,6 +1,6 @@
 (function() {
     // ============================================================
-    // RAW MIC AUDIO ENFORCER v2.7.0
+    // RAW MIC AUDIO ENFORCER v2.7.1
     // Intercepción dinámica de audio WebRTC / Web Audio (solo micrófono).
     // ============================================================
     if (window.__rawMicEnforcerInjected) return;
@@ -215,9 +215,7 @@
         }
 
         // Eliminar límites de banda restrictivos en esta sección
-        section = section.replace(/b=AS:\d+\r?\n/g, '');
-        section = section.replace(/b=TIAS:\d+\r?\n/g, '');
-        section = section.replace(/b=CT:\d+\r?\n/g, '');
+        section = section.replace(/\r?\nb=(AS|TIAS|CT):\d+(?=\r?\n|$)/g, '');
 
         return section;
     }
@@ -226,18 +224,20 @@
         if (!currentConfig.isActive || !currentConfig.protocols.sdpMunge) return sdp;
         if (!sdp) return sdp;
 
-        var parts = sdp.split(/(?=\r?\nm=)/);
-        for (var i = 0; i < parts.length; i++) {
-            var part = parts[i];
-            if (/^(\r?\n)?m=audio/i.test(part)) {
+        var eol = sdp.indexOf('\r\n') !== -1 ? '\r\n' : '\n';
+        var parts = sdp.split(eol + 'm=');
+        for (var i = 1; i < parts.length; i++) {
+            var part = 'm=' + parts[i];
+            if (/^m=audio/i.test(part)) {
                 // NUNCA tocar secciones recvonly o inactive (audio entrante o inactivo)
                 if (!/a=(recvonly|inactive)(\r?\n|$)/i.test(part)) {
-                    parts[i] = mungeAudioSection(part);
+                    part = mungeAudioSection(part);
                 }
             }
+            parts[i] = part.slice(2);
         }
 
-        return parts.join('');
+        return parts.join(eol + 'm=');
     }
 
     // ============================================================
@@ -607,7 +607,7 @@
     }
 
     console.log(
-        '%c' + LOG + ' v2.7.0 — Protección de Audio Inicializada (MAIN world)',
+        '%c' + LOG + ' v2.7.1 — Protección de Audio Inicializada (MAIN world)',
         'color: #00ff88; font-weight: bold; font-size: 13px;'
     );
 })();

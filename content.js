@@ -71,6 +71,19 @@ function sendConfigToMainWorld() {
 
         const isActive = checkIsActive(config);
 
+        // Actualizar badge del ícono para esta pestaña (solo top frame)
+        if (window === window.top) {
+            let badgeState = 'OFF';
+            if (config.enabled) {
+                if (!isActive) badgeState = 'EX';
+                else if (matched) badgeState = 'PRO';
+                else badgeState = 'ON';
+            }
+            try {
+                chrome.runtime.sendMessage({ type: 'RAW_MIC_UPDATE_BADGE', state: badgeState });
+            } catch(e) {}
+        }
+
         window.postMessage({
             type: 'RAW_MIC_CONFIG_UPDATE',
             config: {
