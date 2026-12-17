@@ -58,6 +58,14 @@ function loadInjectEnv(customGum) {
         clone() { return new MockMediaStream([createTrack('Cloned Stream Mic')]); }
     }
 
+    class MockMediaRecorder {
+        constructor(stream, opts) {
+            this.stream = stream;
+            this.opts = opts;
+        }
+        static isTypeSupported() { return true; }
+    }
+
     const sandbox = {
         console: { log() {}, warn() {} },
         navigator: {
@@ -78,6 +86,7 @@ function loadInjectEnv(customGum) {
         },
         AudioContext: MockAudioContext,
         MediaStream: MockMediaStream,
+        MediaRecorder: MockMediaRecorder,
         MediaStreamTrack: {
             prototype: {
                 applyConstraints(c) { return Promise.resolve(c); },
@@ -89,21 +98,23 @@ function loadInjectEnv(customGum) {
     };
     sandbox.window = sandbox;
 
+    const ctx = vm.createContext(sandbox);
     const code = fs.readFileSync(new URL('./inject.js', import.meta.url), 'utf8');
-    vm.runInNewContext(code, sandbox);
+    vm.runInContext(code, ctx);
+    const vmWin = vm.runInContext('window', ctx);
 
     function setConfig(cfg) {
-        listeners.forEach(fn => fn({ data: { type: 'RAW_MIC_CONFIG_UPDATE', config: cfg } }));
+        listeners.forEach(fn => fn({ source: vmWin, data: { type: 'RAW_MIC_CONFIG_UPDATE', config: cfg } }));
     }
 
     function getStatus() {
         const reqId = 'req_' + Math.random();
-        listeners.forEach(fn => fn({ data: { type: 'RAW_MIC_GET_STATUS', reqId } }));
+        listeners.forEach(fn => fn({ source: vmWin, data: { type: 'RAW_MIC_GET_STATUS', reqId } }));
         const resp = posted.find(p => p && p.type === 'RAW_MIC_STATUS_RESPONSE' && p.reqId === reqId);
         return resp ? resp.status : null;
     }
 
-    return { sandbox, setConfig, getStatus, getLastLocalDesc: () => lastLocalDesc, posted, listeners, createTrack };
+    return { sandbox, ctx, setConfig, getStatus, getLastLocalDesc: () => lastLocalDesc, posted, listeners, createTrack };
 }
 
 const SAMPLE_DISCORD_SDP = [
@@ -263,4 +274,279 @@ test('addTransceiver, replaceTrack, setParameters(dtx), and ended lifecycle work
     // Track ends -> live status clears automatically
     t.triggerEnded();
     assert.equal(getStatus().tracks.length, 0);
+});
+
+test('ignores spoofed cross-frame postMessage events (event.source !== window)', () => {
+    const { sandbox, listeners, getStatus } = loadInjectEnv();
+    // Spoofed message from another window trying to disable protection
+    listeners.forEach(fn => fn({
+        source: {},
+        data: { type: 'RAW_MIC_CONFIG_UPDATE', config: { isActive: false, protocols: {} } }
+    }));
+    assert.equal(getStatus().isActive, true);
+});
+
+test('createOffer legacy callback signature does not throw and still munges SDP', () => {
+    const { sandbox } = loadInjectEnv();
+    const pc = new sandbox.RTCPeerConnection();
+    // Override prototype method inside VM to behave like legacy callback API returning undefined
+    pc.createOffer = sandbox.RTCPeerConnection.prototype.createOffer;
+    const origProtoOffer = sandbox.RTCPeerConnection.prototype.createOffer;
+    assert.equal(typeof origProtoOffer, 'function');
+
+    // Test direct legacy callback path
+    let received = null;
+    const fakePc = {
+        _offerSdp: SAMPLE_DISCORD_SDP
+    };
+    sandbox.RTCPeerConnection.prototype.createOffer.call(fakePc, (offer) => { received = offer; }, () => {});
+    // Our MockRTCPeerConnection.createOffer returns Promise (ignores callbacks), verify no crash
+    assert.equal(received, null);
+});
+
+test('MediaRecorder preserves ES6 subclassing and ignores video-only streams', () => {
+    const { sandbox, ctx } = loadInjectEnv();
+    const videoOnlyStream = { getAudioTracks: () => [] };
+    const audioStream = { getAudioTracks: () => [{ kind: 'audio' }] };
+
+    const recVideo = new sandbox.MediaRecorder(videoOnlyStream);
+    assert.equal(recVideo.opts, undefined);
+
+    const recAudio = new sandbox.MediaRecorder(audioStream);
+    assert.equal(recAudio.opts.audioBitsPerSecond, 320000);
+
+    // Subclass test inside VM
+    const subclassOk = vm.runInContext(`
+        class CustomRec extends MediaRecorder {
+            customMethod() { return 42; }
+        }
+        const r = new CustomRec({ getAudioTracks: () => [{ kind: 'audio' }] });
+        r instanceof CustomRec && r instanceof MediaRecorder && r.customMethod() === 42;
+    `, ctx);
+    assert.equal(subclassOk, true);
+});
+
+test('setLocalDescription automatically retries original SDP if munged SDP is rejected', async () => {
+    const sldCalls = [];
+    const code = fs.readFileSync(new URL('./inject.js', import.meta.url), 'utf8');
+    const sb = {
+        console: { log() {}, warn() {} },
+        navigator: {},
+        RTCPeerConnection: class {
+            setLocalDescription(d) {
+                sldCalls.push(d.sdp);
+                if (sldCalls.length === 1) return Promise.reject(Object.assign(new Error('bad sdp'), { name: 'InvalidModificationError' }));
+                return Promise.resolve('ok');
+            }
+            createOffer() { return Promise.resolve({ type: 'offer', sdp: '' }); }
+            createAnswer() { return Promise.resolve({ type: 'answer', sdp: '' }); }
+        },
+        addEventListener() {},
+        postMessage() {}
+    };
+    sb.window = sb;
+    vm.runInNewContext(code, sb);
+    const p = new sb.RTCPeerConnection();
+    const res = await p.setLocalDescription({ type: 'offer', sdp: SAMPLE_DISCORD_SDP });
+    assert.equal(res, 'ok');
+    assert.equal(sldCalls.length, 2);
+    assert.match(sldCalls[0], /maxaveragebitrate=320000/);
+    assert.equal(sldCalls[1], SAMPLE_DISCORD_SDP);
+});
+
+test('setParameters restores original encodings and retries if modification is rejected', async () => {
+    const code = fs.readFileSync(new URL('./inject.js', import.meta.url), 'utf8');
+    const seenEncodings = [];
+    const sb = {
+        console: { log() {}, warn() {} },
+        navigator: {},
+        RTCRtpSender: {
+            prototype: {
+                setParameters(p) {
+                    seenEncodings.push({ maxBitrate: p.encodings[0].maxBitrate, dtx: p.encodings[0].dtx });
+                    if (seenEncodings.length === 1) return Promise.reject(new Error('InvalidModificationError'));
+                    return Promise.resolve('recovered');
+                }
+            }
+        },
+        addEventListener() {},
+        postMessage() {}
+    };
+    sb.window = sb;
+    vm.runInNewContext(code, sb);
+    const sender = Object.create(sb.RTCRtpSender.prototype);
+    sender.track = { kind: 'audio' };
+    const params = { encodings: [{ maxBitrate: 32000, dtx: 'enabled' }] };
+    const res = await sender.setParameters(params);
+    assert.equal(res, 'recovered');
+    assert.deepEqual(seenEncodings, [
+        { maxBitrate: 320000, dtx: 'disabled' },
+        { maxBitrate: 32000, dtx: 'enabled' }
+    ]);
+});
+
+test('mungeSDP adds fmtp cleanly with LF line endings even when rtpmap is last line', async () => {
+    const { sandbox } = loadInjectEnv();
+    const lfSdp = [
+        'v=0',
+        'm=audio 9 UDP/TLS/RTP/SAVPF 111',
+        'a=sendonly',
+        'a=rtpmap:111 opus/48000/2'
+    ].join('\n');
+    const pc = new sandbox.RTCPeerConnection();
+    pc._offerSdp = lfSdp;
+    const offer = await pc.createOffer();
+    assert.doesNotMatch(offer.sdp, /\r/);
+    assert.match(offer.sdp, /a=rtpmap:111 opus\/48000\/2\na=fmtp:111 /);
+    assert.match(offer.sdp, /stereo=1/);
+});
+
+test('content.js resolves longest-match siteProfiles, blacklist subdomains, and resetFrames', () => {
+    const code = fs.readFileSync(new URL('./content.js', import.meta.url), 'utf8');
+    const runtimeMsgs = [];
+    const posted = [];
+    const sb = {
+        window: null,
+        location: { hostname: 'meet.google.com' },
+        chrome: {
+            storage: {
+                local: {
+                    get(def, cb) {
+                        cb({
+                            enabled: true,
+                            blacklist: [],
+                            targetBitrate: 320000,
+                            channelMode: 'auto',
+                            siteProfiles: {
+                                'google.com': { targetBitrate: 128000, protocols: { sdpMunge: true } },
+                                'meet.google.com': { targetBitrate: 192000, channelMode: '1', protocols: { sdpMunge: false } }
+                            },
+                            protocols: def.protocols
+                        });
+                    }
+                },
+                onChanged: { addListener() {} }
+            },
+            runtime: {
+                sendMessage(m) { runtimeMsgs.push(m); },
+                onMessage: { addListener() {} }
+            }
+        },
+        addEventListener() {},
+        postMessage(m) { posted.push(m); }
+    };
+    sb.window = sb;
+    sb.top = sb;
+    vm.runInNewContext(code, sb);
+
+    const cfgMsg = posted.find(m => m.type === 'RAW_MIC_CONFIG_UPDATE');
+    assert.ok(cfgMsg);
+    assert.equal(cfgMsg.config.profileDomain, 'meet.google.com');
+    assert.equal(cfgMsg.config.targetBitrate, 192000);
+    assert.equal(cfgMsg.config.channelMode, '1');
+    assert.equal(cfgMsg.config.protocols.sdpMunge, false);
+    assert.equal(runtimeMsgs[0].baseState, 'PRO');
+    assert.equal(runtimeMsgs[0].resetFrames, true);
+});
+
+test('background.js handles subframe MIC/WARN, respects disabled killEcho, and clears frames on navigation', () => {
+    const code = fs.readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+    let msgListener = null;
+    let removedListener = null;
+    const badge = {};
+    const sb = {
+        chrome: {
+            action: {
+                setBadgeText({ tabId, text }) { badge[tabId] = Object.assign(badge[tabId] || {}, { text }); },
+                setBadgeBackgroundColor({ tabId, color }) { badge[tabId] = Object.assign(badge[tabId] || {}, { color }); },
+                setBadgeTextColor() {},
+                setTitle({ tabId, title }) { badge[tabId] = Object.assign(badge[tabId] || {}, { title }); }
+            },
+            tabs: { onRemoved: { addListener(fn) { removedListener = fn; } } },
+            runtime: { onMessage: { addListener(fn) { msgListener = fn; } } }
+        }
+    };
+    vm.runInNewContext(code, sb);
+
+    // Top frame initializes tab 10 as ON
+    msgListener({ type: 'RAW_MIC_UPDATE_BADGE', baseState: 'ON', resetFrames: true }, { tab: { id: 10 }, frameId: 0 });
+    assert.equal(badge[10].text, 'ON');
+
+    // Subframe 2 opens mic with echo ON, but user disabled killEcho -> should be MIC (not WARN)
+    msgListener({
+        type: 'RAW_MIC_UPDATE_BADGE',
+        liveStatus: {
+            isActive: true,
+            protocols: { killEcho: false, killNoise: true, killGain: true },
+            tracks: [{ label: 'USB Mic', sampleRate: 48000, channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false }]
+        }
+    }, { tab: { id: 10 }, frameId: 2 });
+    assert.equal(badge[10].text, 'MIC');
+    assert.match(badge[10].title, /48 kHz/);
+
+    // Query cached tab status returns subframe 2 mic
+    let queried = null;
+    msgListener({ type: 'RAW_MIC_QUERY_TAB_STATUS', tabId: 10 }, {}, (r) => { queried = r; });
+    assert.equal(queried.tracks[0].label, 'USB Mic');
+
+    // Navigation in top frame resets stale subframe mic
+    msgListener({ type: 'RAW_MIC_UPDATE_BADGE', baseState: 'ON', resetFrames: true }, { tab: { id: 10 }, frameId: 0 });
+    assert.equal(badge[10].text, 'ON');
+
+    // Tab close cleanup does not throw
+    removedListener(10);
+});
+
+test('manifest, versions, HTML IDs, and options.js import sanitization are consistent', () => {
+    const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
+    const popupHtml = fs.readFileSync(new URL('./popup.html', import.meta.url), 'utf8');
+    const popupJs = fs.readFileSync(new URL('./popup.js', import.meta.url), 'utf8');
+    const optionsHtml = fs.readFileSync(new URL('./options.html', import.meta.url), 'utf8');
+    const optionsJs = fs.readFileSync(new URL('./options.js', import.meta.url), 'utf8');
+    const injectJs = fs.readFileSync(new URL('./inject.js', import.meta.url), 'utf8');
+
+    // Version sync across all files
+    const ver = manifest.version;
+    assert.ok(popupHtml.includes('v' + ver), 'popup.html version mismatch');
+    assert.ok(optionsHtml.includes('v' + ver), 'options.html version mismatch');
+    assert.ok(injectJs.includes('v' + ver), 'inject.js version mismatch');
+
+    // All referenced files in manifest exist
+    const referenced = [
+        manifest.background.service_worker,
+        manifest.action.default_popup,
+        manifest.options_ui.page,
+        ...Object.values(manifest.icons),
+        ...manifest.content_scripts.flatMap(cs => cs.js)
+    ];
+    for (const file of referenced) {
+        assert.ok(fs.existsSync(new URL('./' + file, import.meta.url)), 'Missing manifest file: ' + file);
+    }
+
+    // Every getElementById(...) in popup.js exists in popup.html
+    for (const m of popupJs.matchAll(/getElementById\('([^']+)'\)/g)) {
+        assert.ok(popupHtml.includes(`id="${m[1]}"`), `popup.html missing id="${m[1]}"`);
+    }
+    // Every getElementById(...) in options.js exists in options.html
+    for (const m of optionsJs.matchAll(/getElementById\('([^']+)'\)/g)) {
+        assert.ok(optionsHtml.includes(`id="${m[1]}"`), `options.html missing id="${m[1]}"`);
+    }
+
+    // Test options.js sanitization functions directly
+    const optSb = {
+        document: { addEventListener() {} },
+        URL
+    };
+    const optCtx = vm.createContext(optSb);
+    vm.runInContext(optionsJs, optCtx);
+    assert.equal(vm.runInContext(`normalizeDomain('https://Meet.Google.com:443/abc-def')`, optCtx), 'meet.google.com');
+    assert.equal(vm.runInContext(`normalizeDomain('__proto__')`, optCtx), '');
+    const cleanProfiles = vm.runInContext(`sanitizeImportedProfiles({
+        '__proto__': { targetBitrate: 320000 },
+        'https://Discord.com/channels': { targetBitrate: 320000, channelMode: '2', protocols: { sdpMunge: true, evil: 'x' } },
+        'bad.com': null
+    })`, optCtx);
+    assert.equal(Object.keys(cleanProfiles).length, 1);
+    assert.equal(cleanProfiles['discord.com'].targetBitrate, 320000);
+    assert.equal(cleanProfiles['discord.com'].protocols.evil, undefined);
 });

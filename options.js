@@ -118,6 +118,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('importFileInput').addEventListener('change', importConfig);
     document.getElementById('btnResetDefaults').addEventListener('click', resetDefaults);
+
+    // Sincronizar si se cambia algo desde el popup mientras Opciones está abierta
+    if (chrome.storage && chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area === 'local') loadOptions();
+        });
+    }
 });
 
 function loadOptions() {
@@ -196,15 +203,7 @@ function renderBlacklist(blacklist) {
 
 function addDomain() {
     const input = document.getElementById('inputDomain');
-    let domain = input.value.trim().toLowerCase();
-    
-    // Limpiar protocolo si lo pegaron completo (https://meet.google.com -> meet.google.com)
-    try {
-        if (domain.includes('://')) {
-            domain = new URL(domain).hostname;
-        }
-    } catch(e) {}
-
+    const domain = normalizeDomain(input.value);
     if (!domain) return;
 
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
@@ -251,7 +250,9 @@ function normalizeDomain(raw) {
     try {
         if (domain.includes('://')) domain = new URL(domain).hostname.toLowerCase();
     } catch(e) {}
-    return domain.replace(/\/.*$/, '');
+    domain = domain.replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
+    if (!domain || domain === '__proto__' || domain === 'constructor' || domain === 'prototype') return '';
+    return domain;
 }
 
 function fillProfileForm(domain, prof) {
@@ -382,9 +383,40 @@ function exportConfig() {
         a.href = url;
         a.download = 'raw-mic-enforcer-config.json';
         a.click();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         setBackupStatus('Configuración exportada correctamente.', false);
     });
+}
+
+function sanitizeImportedProtocols(raw) {
+    const out = Object.assign({}, DEFAULT_CONFIG.protocols);
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(DEFAULT_CONFIG.protocols).forEach(k => {
+        if (typeof raw[k] === 'boolean') out[k] = raw[k];
+    });
+    return out;
+}
+
+function sanitizeImportedProfiles(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    const validBitrates = [64000, 128000, 192000, 320000];
+    const validChannels = ['auto', '1', '2'];
+    Object.keys(raw).forEach(key => {
+        const domain = normalizeDomain(key);
+        const prof = raw[key];
+        if (!domain || !prof || typeof prof !== 'object' || Array.isArray(prof)) return;
+        const cleanProf = { protocols: {} };
+        if (validBitrates.includes(prof.targetBitrate)) cleanProf.targetBitrate = prof.targetBitrate;
+        if (validChannels.includes(prof.channelMode)) cleanProf.channelMode = prof.channelMode;
+        if (prof.protocols && typeof prof.protocols === 'object') {
+            ['killEcho', 'killNoise', 'killGain', 'sdpMunge'].forEach(k => {
+                if (typeof prof.protocols[k] === 'boolean') cleanProf.protocols[k] = prof.protocols[k];
+            });
+        }
+        out[domain] = cleanProf;
+    });
+    return out;
 }
 
 function importConfig(e) {
@@ -394,14 +426,16 @@ function importConfig(e) {
     reader.onload = () => {
         try {
             const parsed = JSON.parse(reader.result);
-            if (!parsed || typeof parsed !== 'object') throw new Error('JSON inválido');
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON inválido');
             const sanitized = {
                 enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
-                blacklist: Array.isArray(parsed.blacklist) ? parsed.blacklist.map(normalizeDomain).filter(Boolean) : [],
+                blacklist: Array.isArray(parsed.blacklist)
+                    ? Array.from(new Set(parsed.blacklist.map(normalizeDomain).filter(Boolean)))
+                    : [],
                 targetBitrate: [64000, 128000, 192000, 320000].includes(parsed.targetBitrate) ? parsed.targetBitrate : 320000,
                 channelMode: ['auto', '1', '2'].includes(parsed.channelMode) ? parsed.channelMode : 'auto',
-                siteProfiles: (parsed.siteProfiles && typeof parsed.siteProfiles === 'object' && !Array.isArray(parsed.siteProfiles)) ? parsed.siteProfiles : {},
-                protocols: Object.assign({}, DEFAULT_CONFIG.protocols, parsed.protocols || {})
+                siteProfiles: sanitizeImportedProfiles(parsed.siteProfiles),
+                protocols: sanitizeImportedProtocols(parsed.protocols)
             };
             chrome.storage.local.set(sanitized, () => {
                 loadOptions();

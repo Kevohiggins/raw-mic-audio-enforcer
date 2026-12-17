@@ -52,6 +52,26 @@ function resolveSiteProfile(siteProfiles, hostname) {
     return bestKey ? { domain: bestKey, profile: siteProfiles[bestKey] } : null;
 }
 
+// Estado del badge y puente para consultar estado en vivo del micrófono
+let baseBadgeState = 'ON';
+let lastLiveStatus = null;
+let initialBadgeSent = false;
+const pendingStatus = new Map();
+
+function pushBadgeUpdate(status) {
+    const isTop = window === window.top;
+    const resetFrames = isTop && !initialBadgeSent;
+    if (isTop) initialBadgeSent = true;
+    try {
+        chrome.runtime.sendMessage({
+            type: 'RAW_MIC_UPDATE_BADGE',
+            baseState: isTop ? baseBadgeState : undefined,
+            resetFrames: resetFrames,
+            liveStatus: status || null
+        });
+    } catch(e) {}
+}
+
 function sendConfigToMainWorld() {
     chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
         const hostname = getHostName();
@@ -98,36 +118,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
 });
 
-// Estado del badge y puente para consultar estado en vivo del micrófono
-let baseBadgeState = 'ON';
-let lastLiveStatus = null;
-const pendingStatus = new Map();
-
-function pushBadgeUpdate(status) {
-    if (window !== window.top) return;
-    let state = baseBadgeState;
-    let tooltip = '';
-
-    if (status && status.isActive && Array.isArray(status.tracks) && status.tracks.length > 0) {
-        const t = status.tracks[0];
-        const anyFilterOn = t.echoCancellation === true || t.noiseSuppression === true || t.autoGainControl === true;
-        state = anyFilterOn ? 'WARN' : 'MIC';
-        const parts = [];
-        if (t.sampleRate) parts.push(Math.round(t.sampleRate / 1000) + ' kHz');
-        if (t.channelCount) parts.push(t.channelCount + ' ch');
-        if (t.echoCancellation !== undefined) parts.push('Eco ' + (t.echoCancellation ? 'ON' : 'OFF'));
-        if (t.noiseSuppression !== undefined) parts.push('Ruido ' + (t.noiseSuppression ? 'ON' : 'OFF'));
-        if (t.autoGainControl !== undefined) parts.push('AGC ' + (t.autoGainControl ? 'ON' : 'OFF'));
-        tooltip = 'Raw Mic Enforcer — ' + (t.label || 'Micrófono') + (parts.length ? ' (' + parts.join(' · ') + ')' : '');
-    }
-
-    try {
-        chrome.runtime.sendMessage({ type: 'RAW_MIC_UPDATE_BADGE', state: state, tooltip: tooltip });
-    } catch(e) {}
-}
-
 window.addEventListener('message', (event) => {
-    if (!event || !event.data) return;
+    if (!event || event.source !== window || !event.data) return;
     if (event.data.type === 'RAW_MIC_REQUEST_CONFIG') {
         sendConfigToMainWorld();
     } else if (event.data.type === 'RAW_MIC_LIVE_UPDATE' && event.data.status) {

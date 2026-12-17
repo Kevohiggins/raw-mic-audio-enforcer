@@ -77,6 +77,10 @@
         else if (currentConfig.channelMode === '2') obj.channelCount = { ideal: 2 };
     }
 
+    var nativeApplyConstraints = (window.MediaStreamTrack && MediaStreamTrack.prototype.applyConstraints)
+        ? MediaStreamTrack.prototype.applyConstraints
+        : null;
+
     function reapplyFilters() {
         cleanupTracks();
         if (!currentConfig.isActive || activeTracks.length === 0) {
@@ -95,7 +99,9 @@
         }
         activeTracks.forEach(function(track) {
             try {
-                var res = track.applyConstraints(clean);
+                var applyFn = nativeApplyConstraints || track.applyConstraints;
+                if (typeof applyFn !== 'function') return;
+                var res = applyFn.call(track, clean);
                 if (res && typeof res.then === 'function') {
                     res.then(notifyLiveStatus, function() {
                         // Fallback estándar si un driver rechaza keys goog*
@@ -105,7 +111,7 @@
                         if (p.killGain) std.autoGainControl = false;
                         applyChannelMode(std);
                         try {
-                            var r2 = track.applyConstraints(std);
+                            var r2 = applyFn.call(track, std);
                             if (r2 && typeof r2.then === 'function') r2.then(notifyLiveStatus, notifyLiveStatus);
                         } catch(e2) {}
                     });
@@ -122,6 +128,11 @@
             profileDomain: currentConfig.profileDomain || null,
             channelMode: currentConfig.channelMode || 'auto',
             targetBitrate: getTargetBitrate(),
+            protocols: {
+                killEcho: currentConfig.protocols.killEcho !== false,
+                killNoise: currentConfig.protocols.killNoise !== false,
+                killGain: currentConfig.protocols.killGain !== false
+            },
             tracks: activeTracks.map(function(t) {
                 var s = {};
                 try { s = t.getSettings ? t.getSettings() : {}; } catch(e) {}
@@ -137,9 +148,9 @@
         };
     }
 
-    // Escuchar actualizaciones dinámicas y consultas de estado desde content.js
+    // Escuchar actualizaciones dinámicas y consultas de estado desde content.js (solo mismo frame)
     window.addEventListener('message', function(event) {
-        if (!event || !event.data) return;
+        if (!event || event.source !== window || !event.data) return;
         if (event.data.type === 'RAW_MIC_CONFIG_UPDATE' && event.data.config) {
             currentConfig = event.data.config;
             console.log(LOG, 'Estado actualizado:', currentConfig);
@@ -237,20 +248,13 @@
         return out;
     }
 
-    function killFilters(constraints) {
-        if (!currentConfig.isActive || !constraints || !constraints.audio) return;
-        var sanitized = buildSanitizedConstraints(constraints, false);
-        if (sanitized !== constraints) {
-            try { constraints.audio = sanitized.audio; } catch(e) {}
-        }
-    }
-
     // ============================================================
     // 2. HELPER: SDP Munging — Forzar Opus a máxima calidad en pistas locales
     //    Preserva parámetros existentes y evita stereo=1 en sendrecv
     //    (RFC 7587: stereo=1 indica preferencia de RECEPCIÓN, afectando audio entrante).
     // ============================================================
-    function mungeAudioSection(section) {
+    function mungeAudioSection(section, eol) {
+        var lineEnd = eol || '\r\n';
         var m = section.match(/a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?/i);
         if (!m) return section;
 
@@ -300,8 +304,8 @@
         if (fmtpRe.test(section)) {
             section = section.replace(fmtpRe, '$1' + hq);
         } else {
-            var mapRe = new RegExp('(a=rtpmap:' + pt + '[^\\r\\n]*\\r?\\n)');
-            section = section.replace(mapRe, '$1a=fmtp:' + pt + ' ' + hq + '\r\n');
+            var mapRe = new RegExp('(a=rtpmap:' + pt + '[^\\r\\n]*)');
+            section = section.replace(mapRe, '$1' + lineEnd + 'a=fmtp:' + pt + ' ' + hq);
         }
 
         // Eliminar límites de banda restrictivos en esta sección
@@ -321,7 +325,7 @@
             if (/^m=audio/i.test(part)) {
                 // NUNCA tocar secciones recvonly o inactive (audio entrante o inactivo)
                 if (!/a=(recvonly|inactive)(\r?\n|$)/i.test(part)) {
-                    part = mungeAudioSection(part);
+                    part = mungeAudioSection(part, eol);
                 }
             }
             parts[i] = part.slice(2);
@@ -363,21 +367,34 @@
     }
 
     // ============================================================
-    // 4. getDisplayMedia — Captura de pantalla con audio del sistema
+    // 4. getDisplayMedia — Captura de pantalla con audio del sistema (con fallback)
     // ============================================================
     if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
         var _gdm = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices.getDisplayMedia = function(c) {
+            var orig = c;
             var req = c;
             if (currentConfig.isActive && currentConfig.protocols.displayMedia && c && c.audio) {
                 req = buildSanitizedConstraints(c, false);
                 console.log(LOG, 'getDisplayMedia interceptado — filtros de audio del sistema bloqueados.');
             }
-            return _gdm(req).then(function(stream) {
+            var onStream = function(stream) {
                 if (currentConfig.isActive && currentConfig.protocols.displayMedia) {
                     stream.getAudioTracks().forEach(trackLocalAudio);
                 }
                 return stream;
+            };
+            return _gdm(req).then(onStream, function(err) {
+                if (err && err.name === 'OverconstrainedError' && req !== orig) {
+                    var std = buildSanitizedConstraints(orig, true);
+                    return _gdm(std).then(onStream, function(err2) {
+                        if (err2 && err2.name === 'OverconstrainedError') {
+                            return _gdm(orig).then(onStream);
+                        }
+                        throw err2;
+                    });
+                }
+                throw err;
             });
         };
     }
@@ -412,12 +429,26 @@
 
         var _sld = proto.setLocalDescription;
         proto.setLocalDescription = function(desc) {
-            var args = Array.prototype.slice.call(arguments);
+            var self = this;
+            var origArgs = Array.prototype.slice.call(arguments);
+            var args = origArgs.slice();
+            var modified = false;
             if (currentConfig.isActive && currentConfig.protocols.sdpMunge && desc && desc.sdp) {
-                args[0] = { type: desc.type, sdp: mungeSDP(desc.sdp) };
-                console.log(LOG, 'SDP local modificado → Opus ' + (getTargetBitrate()/1000) + 'kbps CBR.');
+                var munged = mungeSDP(desc.sdp);
+                if (munged !== desc.sdp) {
+                    args[0] = { type: desc.type, sdp: munged };
+                    modified = true;
+                    console.log(LOG, 'SDP local modificado → Opus ' + (getTargetBitrate()/1000) + 'kbps CBR.');
+                }
             }
-            return _sld.apply(this, args);
+            var res = _sld.apply(self, args);
+            if (modified && res && typeof res.then === 'function') {
+                return res.catch(function(err) {
+                    console.warn(LOG, 'setLocalDescription rechazó SDP modificado — reintentando original:', err && err.name);
+                    return _sld.apply(self, origArgs);
+                });
+            }
+            return res;
         };
 
         // NOTA: setRemoteDescription NO se intercepta deliberadamente.
@@ -426,7 +457,21 @@
 
         var _co = proto.createOffer;
         proto.createOffer = function() {
-            return _co.apply(this, arguments).then(function(offer) {
+            // Soporta tanto Promesas modernas como callbacks legacy createOffer(ok, err, opts)
+            if (typeof arguments[0] === 'function') {
+                var args = Array.prototype.slice.call(arguments);
+                var origOk = args[0];
+                args[0] = function(offer) {
+                    if (currentConfig.isActive && currentConfig.protocols.sdpMunge && offer && offer.sdp) {
+                        offer.sdp = mungeSDP(offer.sdp);
+                    }
+                    origOk(offer);
+                };
+                return _co.apply(this, args);
+            }
+            var res = _co.apply(this, arguments);
+            if (!res || typeof res.then !== 'function') return res;
+            return res.then(function(offer) {
                 if (currentConfig.isActive && currentConfig.protocols.sdpMunge && offer && offer.sdp) {
                     offer.sdp = mungeSDP(offer.sdp);
                     console.log(LOG, 'Offer SDP modificado.');
@@ -437,7 +482,20 @@
 
         var _ca = proto.createAnswer;
         proto.createAnswer = function() {
-            return _ca.apply(this, arguments).then(function(answer) {
+            if (typeof arguments[0] === 'function') {
+                var args = Array.prototype.slice.call(arguments);
+                var origOk = args[0];
+                args[0] = function(answer) {
+                    if (currentConfig.isActive && currentConfig.protocols.sdpMunge && answer && answer.sdp) {
+                        answer.sdp = mungeSDP(answer.sdp);
+                    }
+                    origOk(answer);
+                };
+                return _ca.apply(this, args);
+            }
+            var res = _ca.apply(this, arguments);
+            if (!res || typeof res.then !== 'function') return res;
+            return res.then(function(answer) {
                 if (currentConfig.isActive && currentConfig.protocols.sdpMunge && answer && answer.sdp) {
                     answer.sdp = mungeSDP(answer.sdp);
                     console.log(LOG, 'Answer SDP modificado.');
@@ -482,20 +540,38 @@
     if (window.RTCRtpSender && RTCRtpSender.prototype.setParameters) {
         var _sp = RTCRtpSender.prototype.setParameters;
         RTCRtpSender.prototype.setParameters = function(params) {
-            var isAudio = this.track && this.track.kind === 'audio';
+            var self = this;
+            var origArgs = arguments;
+            var isAudio = self.track && self.track.kind === 'audio';
+            var snapshots = [];
             if (isAudio && currentConfig.isActive && currentConfig.protocols.sdpMunge && params && params.encodings) {
                 var br = getTargetBitrate();
                 params.encodings.forEach(function(enc) {
+                    var snap = null;
                     if (enc.maxBitrate !== undefined && enc.maxBitrate < br) {
+                        snap = { enc: enc, maxBitrate: enc.maxBitrate, dtx: enc.dtx };
                         console.log(LOG, 'Bitrate audio ' + enc.maxBitrate + ' → ' + br);
                         enc.maxBitrate = br;
                     }
                     if (enc.dtx === 'enabled') {
+                        if (!snap) snap = { enc: enc, maxBitrate: enc.maxBitrate, dtx: enc.dtx };
                         enc.dtx = 'disabled';
                     }
+                    if (snap) snapshots.push(snap);
                 });
             }
-            return _sp.apply(this, arguments);
+            var res = _sp.apply(self, origArgs);
+            if (snapshots.length > 0 && res && typeof res.then === 'function') {
+                return res.catch(function() {
+                    // Restaurar valores originales si el navegador/sitio rechazó la modificación
+                    snapshots.forEach(function(s) {
+                        s.enc.maxBitrate = s.maxBitrate;
+                        s.enc.dtx = s.dtx;
+                    });
+                    return _sp.apply(self, origArgs);
+                });
+            }
+            return res;
         };
     }
 
@@ -537,12 +613,13 @@
         MediaStream.prototype.clone = function() {
             var clonedStream = _msClone.apply(this, arguments);
             try {
-                var hadLocal = this.getAudioTracks().some(function(t) {
-                    return t.__rawMicLocal || activeTracks.indexOf(t) !== -1;
+                var srcAudio = this.getAudioTracks ? this.getAudioTracks() : [];
+                var dstAudio = (clonedStream && clonedStream.getAudioTracks) ? clonedStream.getAudioTracks() : [];
+                srcAudio.forEach(function(t, idx) {
+                    if ((t.__rawMicLocal || activeTracks.indexOf(t) !== -1) && dstAudio[idx]) {
+                        trackLocalAudio(dstAudio[idx]);
+                    }
                 });
-                if (hadLocal && clonedStream && clonedStream.getAudioTracks) {
-                    clonedStream.getAudioTracks().forEach(trackLocalAudio);
-                }
             } catch(e) {}
             return clonedStream;
         };
@@ -552,7 +629,8 @@
         var _clone = MediaStreamTrack.prototype.clone;
         MediaStreamTrack.prototype.clone = function() {
             var cloned = _clone.apply(this, arguments);
-            if (this.__rawMicLocal && cloned && cloned.kind === 'audio') {
+            var isLocal = this.__rawMicLocal || (activeTracks.indexOf(this) !== -1);
+            if (isLocal && cloned && cloned.kind === 'audio') {
                 trackLocalAudio(cloned);
             }
             return cloned;
@@ -560,40 +638,60 @@
     }
 
     if (window.MediaStreamTrack && MediaStreamTrack.prototype.applyConstraints) {
-        var _ac = MediaStreamTrack.prototype.applyConstraints;
+        var _ac = nativeApplyConstraints || MediaStreamTrack.prototype.applyConstraints;
         MediaStreamTrack.prototype.applyConstraints = function(c) {
-            var isLocal = this.__rawMicLocal || (activeTracks.indexOf(this) !== -1);
+            var self = this;
+            var isLocal = self.__rawMicLocal || (activeTracks.indexOf(self) !== -1);
             var req = c;
-            if (currentConfig.isActive && this.kind === 'audio' && isLocal && c) {
+            if (currentConfig.isActive && self.kind === 'audio' && isLocal && c) {
                 var pr = currentConfig.protocols;
                 if (pr.killEcho || pr.killNoise || pr.killGain || currentConfig.channelMode !== 'auto') {
                     req = sanitizeAudioObject(c, false);
                     console.log(LOG, 'applyConstraints interceptado en track local.');
                 }
             }
-            var res = _ac.call(this, req);
+            var res = _ac.call(self, req);
             if (isLocal && res && typeof res.then === 'function') {
-                res.then(notifyLiveStatus, function() {});
+                return res.then(function(v) {
+                    notifyLiveStatus();
+                    return v;
+                }, function(err) {
+                    if (err && err.name === 'OverconstrainedError' && req !== c) {
+                        var std = sanitizeAudioObject(c, true);
+                        return _ac.call(self, std).then(function(v) {
+                            notifyLiveStatus();
+                            return v;
+                        }, function() {
+                            return _ac.call(self, c);
+                        });
+                    }
+                    throw err;
+                });
             }
             return res;
         };
     }
 
     // ============================================================
-    // 10. MediaRecorder
+    // 10. MediaRecorder (preserva subclases ES6 y solo toca streams con audio)
     // ============================================================
     if (window.MediaRecorder) {
         var _MR = window.MediaRecorder;
-        window.MediaRecorder = function(stream, opts) {
+        var WrappedMediaRecorder = function(stream, opts) {
+            var hasAudio = Boolean(stream && stream.getAudioTracks && stream.getAudioTracks().length > 0);
             var finalOpts = opts ? Object.assign({}, opts) : {};
-            if (currentConfig.isActive && currentConfig.protocols.mediaRecorder) {
+            if (hasAudio && currentConfig.isActive && currentConfig.protocols.mediaRecorder) {
                 finalOpts.audioBitsPerSecond = getTargetBitrate();
                 console.log(LOG, 'MediaRecorder → ' + (getTargetBitrate()/1000) + 'kbps.');
             }
-            return new _MR(stream, finalOpts);
+            var args = opts !== undefined || (hasAudio && currentConfig.isActive && currentConfig.protocols.mediaRecorder)
+                ? [stream, finalOpts]
+                : [stream];
+            return Reflect.construct(_MR, args, new.target || _MR);
         };
-        window.MediaRecorder.isTypeSupported = _MR.isTypeSupported;
-        window.MediaRecorder.prototype = _MR.prototype;
+        WrappedMediaRecorder.prototype = _MR.prototype;
+        Object.setPrototypeOf(WrappedMediaRecorder, _MR);
+        window.MediaRecorder = WrappedMediaRecorder;
     }
 
     // ============================================================

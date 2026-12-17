@@ -60,14 +60,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!currentHostname) return;
         chrome.storage.local.get(DEFAULT_CONFIG, (items) => {
             let blacklist = items.blacklist || [];
-            const index = blacklist.indexOf(currentHostname);
-            if (index >= 0) {
-                blacklist.splice(index, 1);
+            const siteProfiles = items.siteProfiles || {};
+            const isMatching = (d) => {
+                const clean = (d || '').trim().toLowerCase();
+                return Boolean(clean && (currentHostname === clean || currentHostname.endsWith('.' + clean)));
+            };
+            if (blacklist.some(isMatching)) {
+                blacklist = blacklist.filter(d => !isMatching(d));
             } else {
                 blacklist.push(currentHostname);
             }
             chrome.storage.local.set({ blacklist: blacklist }, () => {
-                updateSiteUI(blacklist);
+                updateSiteUI(blacklist, siteProfiles);
+                setTimeout(queryLiveMicStatus, 150);
             });
         });
     });
@@ -177,16 +182,29 @@ function updateSiteUI(blacklistArray, siteProfiles) {
 
 function queryLiveMicStatus() {
     if (!currentTabId || !currentUrl.startsWith('http')) return;
+    const fallbackFromWorker = () => {
+        try {
+            chrome.runtime.sendMessage({ type: 'RAW_MIC_QUERY_TAB_STATUS', tabId: currentTabId }, (cached) => {
+                if (chrome.runtime.lastError || !cached) {
+                    renderLiveMic(null);
+                    return;
+                }
+                renderLiveMic(cached);
+            });
+        } catch(e) {
+            renderLiveMic(null);
+        }
+    };
     try {
         chrome.tabs.sendMessage(currentTabId, { type: 'RAW_MIC_GET_STATUS' }, { frameId: 0 }, (resp) => {
-            if (chrome.runtime.lastError || !resp) {
-                renderLiveMic(null);
+            if (chrome.runtime.lastError || !resp || !resp.tracks || resp.tracks.length === 0) {
+                fallbackFromWorker();
                 return;
             }
             renderLiveMic(resp);
         });
     } catch(e) {
-        renderLiveMic(null);
+        fallbackFromWorker();
     }
 }
 
@@ -210,12 +228,13 @@ function renderLiveMic(status) {
     stateEl.textContent = status.tracks.length > 1 ? status.tracks.length + ' tracks' : 'En uso';
     deviceEl.textContent = t.label || 'Micrófono activo';
 
+    const p = status.protocols || {};
     const pills = [];
     if (t.sampleRate) pills.push({ text: Math.round(t.sampleRate / 1000) + ' kHz', ok: true });
     if (t.channelCount) pills.push({ text: t.channelCount + ' ch', ok: true });
-    if (t.echoCancellation !== undefined) pills.push({ text: 'Eco ' + (t.echoCancellation ? 'ON' : 'OFF'), ok: !t.echoCancellation });
-    if (t.noiseSuppression !== undefined) pills.push({ text: 'Ruido ' + (t.noiseSuppression ? 'ON' : 'OFF'), ok: !t.noiseSuppression });
-    if (t.autoGainControl !== undefined) pills.push({ text: 'AGC ' + (t.autoGainControl ? 'ON' : 'OFF'), ok: !t.autoGainControl });
+    if (t.echoCancellation !== undefined) pills.push({ text: 'Eco ' + (t.echoCancellation ? 'ON' : 'OFF'), ok: !t.echoCancellation || p.killEcho === false });
+    if (t.noiseSuppression !== undefined) pills.push({ text: 'Ruido ' + (t.noiseSuppression ? 'ON' : 'OFF'), ok: !t.noiseSuppression || p.killNoise === false });
+    if (t.autoGainControl !== undefined) pills.push({ text: 'AGC ' + (t.autoGainControl ? 'ON' : 'OFF'), ok: !t.autoGainControl || p.killGain === false });
 
     pills.forEach(p => {
         const span = document.createElement('span');
