@@ -213,8 +213,27 @@ function loadInjectEnv(opts = {}) {
             if (opts.customMr) opts.customMr(stream, mrOpts);
             this.stream = stream;
             this.opts = mrOpts;
+            this.mimeType = (mrOpts && mrOpts.mimeType) || 'audio/webm;codecs=opus';
+            this.audioBitsPerSecond = (mrOpts && mrOpts.audioBitsPerSecond) || 128000;
+            this._listeners = {};
         }
+        addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); }
+        start() { this.state = 'recording'; }
+        stop() { this.state = 'inactive'; (this._listeners.stop || []).forEach(fn => fn()); }
         static isTypeSupported() { return true; }
+    }
+
+    class MockAudioEncoder {
+        constructor(init) {
+            this.init = init;
+            this.configured = [];
+        }
+        configure(cfg) {
+            if (opts.customAeConfigure) opts.customAeConfigure(this, cfg);
+            this.configured.push(cfg);
+        }
+        close() { this.closed = true; }
+        reset() { this.resetCalled = true; }
     }
 
     class MockMediaStreamTrack {
@@ -266,6 +285,7 @@ function loadInjectEnv(opts = {}) {
         MediaStreamAudioDestinationNode: MockMediaStreamAudioDestinationNode,
         MediaStream: MockMediaStream,
         MediaRecorder: MockMediaRecorder,
+        AudioEncoder: MockAudioEncoder,
         MediaStreamTrack: MockMediaStreamTrack,
         HTMLIFrameElement: MockHTMLIFrameElement,
         addEventListener(ev, fn) { if (ev === 'message') listeners.push(fn); },
@@ -814,29 +834,50 @@ test('setLocalDescription preserves 0-arg calls, createOffer legacy callback wor
 });
 
 // ============================================================
-// 5. MediaRecorder ES6 subclassing + fallback en NotSupportedError
+// 5. MediaRecorder (cascada VBR, bitsPerSecond, subclases ES6) + WebCodecs AudioEncoder
 // ============================================================
-test('MediaRecorder preserves ES6 subclassing, ignores video-only, and falls back if codec rejects forced bitrate', () => {
+test('MediaRecorder preserves ES6 subclassing, cleans bitsPerSecond, cascades bitrates, and falls back safely', () => {
     let attempts = 0;
-    const { sandbox, ctx } = loadInjectEnv({
+    const { sandbox, ctx, getStatus } = loadInjectEnv({
         customMr: (_stream, opts) => {
             attempts++;
-            if (opts && opts.audioBitsPerSecond === 320000) {
-                throw Object.assign(new Error('Unsupported bitrate'), { name: 'NotSupportedError' });
+            if (opts && opts.mimeType === 'audio/mp4' && opts.audioBitsPerSecond) {
+                throw Object.assign(new Error('Unsupported forced bitrate'), { name: 'NotSupportedError' });
+            }
+            if (opts && opts.mimeType === 'audio/ogg' && opts.audioBitsPerSecond === 320000) {
+                throw Object.assign(new Error('320k unsupported'), { name: 'NotSupportedError' });
             }
         }
     });
 
-    const videoOnlyStream = { getAudioTracks: () => [] };
-    const audioStream = { getAudioTracks: () => [{ kind: 'audio' }] };
+    const videoOnlyStream = { getAudioTracks: () => [], getVideoTracks: () => [{ kind: 'video' }] };
+    const audioStream = { getAudioTracks: () => [{ kind: 'audio' }], getVideoTracks: () => [] };
 
     const recVideo = new sandbox.MediaRecorder(videoOnlyStream);
     assert.equal(recVideo.opts, undefined);
 
+    // Strips low bitsPerSecond and constant mode on audio-only streams, cascades 320k -> 192k
+    const recOgg = new sandbox.MediaRecorder(audioStream, {
+        mimeType: 'audio/ogg',
+        bitsPerSecond: 16000,
+        audioBitrateMode: 'constant'
+    });
+    assert.equal(recOgg.opts.audioBitsPerSecond, 192000);
+    assert.equal(recOgg.opts.bitsPerSecond, undefined);
+    assert.equal(recOgg.opts.audioBitrateMode, undefined);
+
+    // Tracks live recording telemetry on start() / stop()
+    recOgg.start();
+    assert.equal(getStatus().recording.active, true);
+    assert.equal(getStatus().recording.bitrate, 192000);
+    recOgg.stop();
+    assert.equal(getStatus().recording.active, false);
+
+    // Full fallback to original options when all forced bitrates throw
     const recAudio = new sandbox.MediaRecorder(audioStream, { mimeType: 'audio/mp4' });
     assert.equal(recAudio.opts.mimeType, 'audio/mp4');
     assert.equal(recAudio.opts.audioBitsPerSecond, undefined);
-    assert.ok(attempts >= 3);
+    assert.ok(attempts >= 5);
 
     const subclassOk = vm.runInContext(`
         class CustomRec extends MediaRecorder {
@@ -846,6 +887,131 @@ test('MediaRecorder preserves ES6 subclassing, ignores video-only, and falls bac
         r instanceof CustomRec && r instanceof MediaRecorder && r.customMethod() === 42;
     `, ctx);
     assert.equal(subclassOk, true);
+});
+
+test('WebCodecs AudioEncoder boosts Opus recordings to fullband audio VBR, skips lossless, and falls back safely', () => {
+    const { sandbox, getStatus } = loadInjectEnv({
+        customAeConfigure: (_enc, cfg) => {
+            if (cfg.codec === 'mp4a.40.2' && cfg.bitrate === 320000) {
+                throw new Error('320k AAC rejected');
+            }
+        }
+    });
+
+    const enc = new sandbox.AudioEncoder({ output() {}, error() {} });
+    const frozenCfg = Object.freeze({
+        codec: 'opus',
+        sampleRate: 48000,
+        numberOfChannels: 1,
+        bitrate: 16000,
+        bitrateMode: 'constant',
+        opus: Object.freeze({ application: 'voip', signal: 'voice', usedtx: true })
+    });
+    enc.configure(frozenCfg);
+    assert.equal(enc.configured[0].bitrate, 320000);
+    assert.equal(enc.configured[0].bitrateMode, 'variable');
+    assert.equal(enc.configured[0].opus.application, 'audio');
+    assert.equal(enc.configured[0].opus.signal, 'auto');
+    assert.equal(enc.configured[0].opus.usedtx, false);
+    assert.equal(getStatus().recording.api, 'AudioEncoder');
+    assert.equal(getStatus().recording.active, true);
+    enc.close();
+    assert.equal(getStatus().recording.active, false);
+
+    // Lossless FLAC untouched
+    const flacEnc = new sandbox.AudioEncoder({ output() {}, error() {} });
+    flacEnc.configure({ codec: 'flac', sampleRate: 48000, numberOfChannels: 2 });
+    assert.equal(flacEnc.configured[0].bitrate, undefined);
+
+    // AAC cascades 320k -> 192k cleanly
+    const aacEnc = new sandbox.AudioEncoder({ output() {}, error() {} });
+    aacEnc.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 1, bitrate: 32000 });
+    assert.equal(aacEnc.configured[0].bitrate, 192000);
+});
+
+test('pure legacy mandatory/optional constraints never mix modern keys and low sampleRate is upgraded safely', async () => {
+    const seen = [];
+    const { sandbox, createTrack } = loadInjectEnv({
+        customGum: async (c) => {
+            seen.push(c);
+            const a = c.audio;
+            const hasLegacy = Boolean(a && (a.mandatory || a.optional));
+            const hasModern = Boolean(a && ('echoCancellation' in a || 'noiseSuppression' in a || 'autoGainControl' in a));
+            if (hasLegacy && hasModern) {
+                throw Object.assign(new TypeError('Cannot use both optional/mandatory and specific constraints'), { name: 'TypeError' });
+            }
+            return { constraints: c, getAudioTracks: () => [createTrack('Legacy Mic')] };
+        }
+    });
+
+    // Pure legacy call succeeds on tier 0 without TypeError
+    const s1 = await sandbox.navigator.mediaDevices.getUserMedia({
+        audio: { mandatory: { googEchoCancellation: true, sourceId: 'mic-1' }, optional: [{ googAutoGainControl: true }] }
+    });
+    assert.equal(seen.length, 1);
+    assert.equal(s1.constraints.audio.echoCancellation, undefined);
+    assert.equal(s1.constraints.audio.mandatory.echoCancellation, false);
+    assert.equal(s1.constraints.audio.mandatory.googEchoCancellation, false);
+    assert.equal(s1.constraints.audio.optional[0].googAutoGainControl, false);
+
+    // Low sampleRate (16kHz voice note capture) upgraded to ideal 48kHz
+    const s2 = await sandbox.navigator.mediaDevices.getUserMedia({
+        audio: { sampleRate: 16000, echoCancellation: true }
+    });
+    assert.equal(s2.constraints.audio.sampleRate.ideal, 48000);
+    assert.equal(s2.constraints.audio.echoCancellation, false);
+});
+
+test('handshake recovers when documentElement appears after document_start and lastCapture persists after track.stop()', async () => {
+    const root = createMockRoot();
+    const winListeners = [];
+    const sentToWindow = [];
+    const doc = { documentElement: null, referrer: '' };
+    const sharedWin = {
+        location: { hostname: 'web.whatsapp.com' },
+        crypto: { getRandomValues: (arr) => crypto.randomFillSync(arr) },
+        setTimeout,
+        URL,
+        Element: { prototype: { getAttribute: root.getAttribute, setAttribute: root.setAttribute, removeAttribute: root.removeAttribute } },
+        document: doc,
+        addEventListener(ev, fn) { if (ev === 'message') winListeners.push(fn); },
+        postMessage(data) {
+            sentToWindow.push(data);
+            winListeners.slice().forEach(fn => fn({ source: sharedWin, data }));
+        },
+        chrome: {
+            storage: {
+                local: {
+                    get(def, cb) {
+                        // Simulate HTML element becoming available before async storage resolves
+                        doc.documentElement = root;
+                        cb({ enabled: true, blacklist: [], targetBitrate: 320000, channelMode: 'auto', siteProfiles: {}, protocols: def.protocols });
+                    }
+                },
+                onChanged: { addListener() {} }
+            },
+            runtime: { sendMessage() {}, onMessage: { addListener() {} } }
+        }
+    };
+    sharedWin.window = sharedWin;
+    sharedWin.top = sharedWin;
+    const ctx = vm.createContext(sharedWin);
+    vm.runInContext(CONTENT_CODE, ctx);
+    vm.runInContext(INJECT_CODE, ctx);
+    assert.equal(root.getAttribute('data-rme-hs'), null);
+    assert.ok(sentToWindow.some(m => m && m.__rme === 'c2m' && /^[0-9a-f]{64}$/.test(m.mac)));
+
+    // Verify lastCapture survives track.stop() in inject.js
+    const env = loadInjectEnv();
+    const stream = await env.sandbox.navigator.mediaDevices.getUserMedia({ audio: true });
+    const track = stream.getAudioTracks()[0];
+    assert.equal(env.getStatus().tracks.length, 1);
+    track.stop();
+    const after = env.getStatus();
+    assert.equal(after.tracks.length, 0);
+    assert.ok(after.lastCapture);
+    assert.equal(after.lastCapture.label, 'Mic Test');
+    assert.equal(after.lastCapture.echoCancellation, false);
 });
 
 // ============================================================
@@ -1345,4 +1511,23 @@ test('popup.js renderLiveMic distinguishes active ok/warn/info pills vs muted pi
     });
     assert.equal(createdPills.some(p => p.className.includes('mic-pill--warn')), false);
     assert.ok(createdPills.some(p => p.className.includes('mic-pill--muted')));
+
+    // Recent capture after voice note ends -> recent state + REC pill
+    popCtx.renderLiveMic({
+        isActive: true,
+        tracks: [],
+        protocols: { killEcho: true, killNoise: true, killGain: true },
+        lastCapture: {
+            label: 'Realtek Mic', sampleRate: 48000, channelCount: 2,
+            echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+            recording: { api: 'MediaRecorder', bitrate: 320000, active: false }
+        }
+    });
+    assert.ok(cardClasses.has('recent'));
+    assert.ok(createdPills.some(p => p.textContent === 'REC 320k'));
+
+    // Unloaded tab after extension reload -> explicit reload hint
+    popCtx.renderLiveMic({ needsReload: true });
+    assert.ok(cardClasses.has('needs-reload'));
+    assert.equal(els.liveMicState.textContent, 'Recargar');
 });

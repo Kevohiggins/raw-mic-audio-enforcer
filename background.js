@@ -198,6 +198,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (frameId === '0') {
                 if (message.resetFrames) {
                     entry.frames = {};
+                    entry.lastCapture = null;
                 }
                 if (message.baseState) {
                     entry.baseState = message.baseState;
@@ -208,6 +209,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                     entry.frames[frameId] = message.liveStatus;
                 } else {
                     delete entry.frames[frameId];
+                    if (message.liveStatus.lastCapture) {
+                        entry.lastCapture = {
+                            isActive: message.liveStatus.isActive,
+                            protocols: message.liveStatus.protocols,
+                            recording: message.liveStatus.recording || null,
+                            lastCapture: message.liveStatus.lastCapture,
+                            tracks: []
+                        };
+                    }
                 }
             }
             persistStates();
@@ -229,6 +239,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                         return;
                     }
                 }
+            }
+            if (entry && entry.lastCapture) {
+                sendResponse(entry.lastCapture);
+                return;
             }
             sendResponse(null);
         });

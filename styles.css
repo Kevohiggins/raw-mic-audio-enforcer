@@ -483,6 +483,14 @@ input:checked + .slider:before {
     border-color: rgba(0, 255, 136, 0.45);
 }
 
+.live-mic-card.recent {
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+.live-mic-card.needs-reload {
+    border-color: rgba(255, 159, 67, 0.45);
+}
+
 .live-mic-header {
     display: flex;
     align-items: center;
@@ -499,6 +507,14 @@ input:checked + .slider:before {
 
 .live-mic-card.live .live-mic-state {
     color: var(--accent-green);
+}
+
+.live-mic-card.recent .live-mic-state {
+    color: #38bdf8;
+}
+
+.live-mic-card.needs-reload .live-mic-state {
+    color: #ff9f43;
 }
 
 .live-mic-device {

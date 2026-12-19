@@ -198,30 +198,67 @@ function updateSiteUI(blacklistArray, siteProfiles) {
 
 function queryLiveMicStatus() {
     if (!currentTabId || !currentUrl.startsWith('http')) return;
-    const fallbackFromWorker = () => {
+    const fallbackFromWorker = (tabDisconnected) => {
         try {
             chrome.runtime.sendMessage({ type: 'RAW_MIC_QUERY_TAB_STATUS', tabId: currentTabId }, (cached) => {
-                if (chrome.runtime.lastError || !cached) {
-                    renderLiveMic(null);
+                if (!chrome.runtime.lastError && cached && ((cached.tracks && cached.tracks.length > 0) || cached.lastCapture)) {
+                    renderLiveMic(cached);
                     return;
                 }
-                renderLiveMic(cached);
+                renderLiveMic(tabDisconnected ? { needsReload: true } : null);
             });
         } catch(e) {
-            renderLiveMic(null);
+            renderLiveMic(tabDisconnected ? { needsReload: true } : null);
         }
     };
     try {
         chrome.tabs.sendMessage(currentTabId, { type: 'RAW_MIC_GET_STATUS' }, { frameId: 0 }, (resp) => {
-            if (chrome.runtime.lastError || !resp || !resp.tracks || resp.tracks.length === 0) {
-                fallbackFromWorker();
+            if (chrome.runtime.lastError) {
+                fallbackFromWorker(true);
+                return;
+            }
+            if (!resp || ((!resp.tracks || resp.tracks.length === 0) && !resp.lastCapture)) {
+                fallbackFromWorker(false);
                 return;
             }
             renderLiveMic(resp);
         });
     } catch(e) {
-        fallbackFromWorker();
+        fallbackFromWorker(true);
     }
+}
+
+function buildTrackPills(info, status) {
+    const p = (status && status.protocols) || {};
+    const enforceOn = !status || status.isActive !== false;
+    const pills = [];
+    if (info.sampleRate) pills.push({ text: Math.round(info.sampleRate / 1000) + ' kHz', kind: 'ok' });
+    if (info.channelCount) pills.push({ text: info.channelCount + ' ch', kind: 'ok' });
+    if (info.echoCancellation !== undefined) {
+        pills.push({ text: tr('pillEcho', 'Eco') + ' ' + (info.echoCancellation ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!info.echoCancellation || p.killEcho === false) ? 'ok' : 'warn') });
+    }
+    if (info.noiseSuppression !== undefined) {
+        pills.push({ text: tr('pillNoise', 'Ruido') + ' ' + (info.noiseSuppression ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!info.noiseSuppression || p.killNoise === false) ? 'ok' : 'warn') });
+    }
+    if (info.autoGainControl !== undefined) {
+        pills.push({ text: 'AGC ' + (info.autoGainControl ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!info.autoGainControl || p.killGain === false) ? 'ok' : 'warn') });
+    }
+    const rec = info.recording || (status && status.recording);
+    if (rec && rec.bitrate) {
+        pills.push({
+            text: 'REC ' + Math.round(rec.bitrate / 1000) + 'k',
+            kind: enforceOn ? 'ok' : 'muted',
+            title: tr('pillRecTitle', 'Grabación interceptada en alta calidad') + (rec.api ? ' (' + rec.api + (rec.mimeType ? ' · ' + rec.mimeType : '') + ')' : '')
+        });
+    }
+    if (info.hasAppWorklet || (status && status.hasAppWorklet)) {
+        pills.push({
+            text: tr('pillAppDsp', 'DSP web'),
+            kind: 'info',
+            title: tr('pillAppDspTitle', 'Esta web cargó un procesador AudioWorklet propio sobre el mic. Desactivá también los filtros internos de la app.')
+        });
+    }
+    return pills;
 }
 
 function renderLiveMic(status) {
@@ -232,42 +269,43 @@ function renderLiveMic(status) {
     if (!card) return;
 
     pillsEl.innerHTML = '';
-    if (!status || !status.tracks || status.tracks.length === 0) {
-        card.classList.remove('live');
+    card.classList.remove('live', 'recent', 'needs-reload');
+
+    if (status && status.needsReload) {
+        card.classList.add('needs-reload');
+        stateEl.textContent = tr('liveMicReloadState', 'Recargar');
+        deviceEl.textContent = tr('liveMicReloadHint', 'Recargá esta pestaña (F5) para activar la extensión');
+        return;
+    }
+
+    const hasLive = Boolean(status && status.tracks && status.tracks.length > 0);
+    const recent = !hasLive && status && status.lastCapture ? status.lastCapture : null;
+
+    if (!hasLive && !recent) {
         stateEl.textContent = tr('liveMicInactive', 'Inactivo');
         deviceEl.textContent = tr('liveMicEmpty', 'Sin micrófono activo en esta pestaña');
         return;
     }
 
-    const t0 = status.tracks[0];
-    card.classList.add('live');
-    stateEl.textContent = status.tracks.length > 1
-        ? status.tracks.length + ' ' + tr('liveMicTracksSuffix', 'tracks')
-        : tr('liveMicInUse', 'En uso');
-    deviceEl.textContent = t0.label || tr('defaultMicLabel', 'Micrófono activo');
+    let info;
+    if (hasLive) {
+        info = status.tracks[0];
+        card.classList.add('live');
+        if (status.recording && status.recording.active) {
+            stateEl.textContent = tr('liveMicRecording', 'Grabando');
+        } else {
+            stateEl.textContent = status.tracks.length > 1
+                ? status.tracks.length + ' ' + tr('liveMicTracksSuffix', 'tracks')
+                : tr('liveMicInUse', 'En uso');
+        }
+    } else {
+        info = recent;
+        card.classList.add('recent');
+        stateEl.textContent = tr('liveMicRecent', 'Última captura');
+    }
+    deviceEl.textContent = info.label || tr('defaultMicLabel', 'Micrófono activo');
 
-    const p = status.protocols || {};
-    const enforceOn = status.isActive !== false;
-    const pills = [];
-    if (t0.sampleRate) pills.push({ text: Math.round(t0.sampleRate / 1000) + ' kHz', kind: 'ok' });
-    if (t0.channelCount) pills.push({ text: t0.channelCount + ' ch', kind: 'ok' });
-    if (t0.echoCancellation !== undefined) {
-        pills.push({ text: tr('pillEcho', 'Eco') + ' ' + (t0.echoCancellation ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!t0.echoCancellation || p.killEcho === false) ? 'ok' : 'warn') });
-    }
-    if (t0.noiseSuppression !== undefined) {
-        pills.push({ text: tr('pillNoise', 'Ruido') + ' ' + (t0.noiseSuppression ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!t0.noiseSuppression || p.killNoise === false) ? 'ok' : 'warn') });
-    }
-    if (t0.autoGainControl !== undefined) {
-        pills.push({ text: 'AGC ' + (t0.autoGainControl ? 'ON' : 'OFF'), kind: !enforceOn ? 'muted' : ((!t0.autoGainControl || p.killGain === false) ? 'ok' : 'warn') });
-    }
-    if (status.hasAppWorklet) {
-        pills.push({
-            text: tr('pillAppDsp', 'DSP web'),
-            kind: 'info',
-            title: tr('pillAppDspTitle', 'Esta web cargó un procesador AudioWorklet propio sobre el mic. Desactivá también los filtros internos de la app.')
-        });
-    }
-
+    const pills = buildTrackPills(info, status);
     pills.forEach(item => {
         const span = document.createElement('span');
         span.className = 'mic-pill mic-pill--' + item.kind;

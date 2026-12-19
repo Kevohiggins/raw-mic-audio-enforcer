@@ -134,19 +134,33 @@
     // Handshake secreto atómico con inject.js
     const HANDSHAKE_ATTR = 'data-rme-hs';
     let channelSecret = null;
+    let createdSecret = false;
     let outSeq = 0;
     let lastInSeq = 0;
 
+    function clearHandshakeAttr() {
+        try {
+            const root = (typeof document !== 'undefined' && document) ? document.documentElement : null;
+            if (!root || typeof root.getAttribute !== 'function' || !channelSecret) return;
+            if (root.getAttribute(HANDSHAKE_ATTR) === channelSecret) {
+                root.removeAttribute(HANDSHAKE_ATTR);
+            }
+        } catch(e) {}
+    }
+
     function initSecret() {
+        if (channelSecret) return;
         try {
             const root = (typeof document !== 'undefined' && document) ? document.documentElement : null;
             if (!root || typeof root.getAttribute !== 'function') return;
             const existing = root.getAttribute(HANDSHAKE_ATTR);
             if (existing && existing.length >= 16) {
                 channelSecret = existing;
+                createdSecret = false;
                 root.removeAttribute(HANDSHAKE_ATTR);
             } else {
                 channelSecret = randomHex32();
+                createdSecret = true;
                 root.setAttribute(HANDSHAKE_ATTR, channelSecret);
                 if (typeof setTimeout === 'function') {
                     const created = channelSecret;
@@ -156,7 +170,7 @@
                                 root.removeAttribute(HANDSHAKE_ATTR);
                             }
                         } catch(e) {}
-                    }, 1000);
+                    }, 5000);
                 }
             }
         } catch(e) {}
@@ -165,6 +179,7 @@
 
     function postToMainWorld(payloadObj) {
         try {
+            if (!channelSecret) initSecret();
             const payload = JSON.stringify(payloadObj);
             const seq = ++outSeq;
             const mac = channelSecret ? hmacSha256Hex(channelSecret, 'c2m:' + seq + ':' + payload) : '';
@@ -323,9 +338,14 @@
         if (data.__rme !== 'm2c') return;
         if (typeof data.seq !== 'number' || data.seq <= lastInSeq) return;
         if (typeof data.payload !== 'string') return;
+        if (!channelSecret) initSecret();
         if (channelSecret) {
             const expected = hmacSha256Hex(channelSecret, 'm2c:' + data.seq + ':' + data.payload);
             if (data.mac !== expected) return;
+            if (createdSecret) {
+                createdSecret = false;
+                clearHandshakeAttr();
+            }
         }
         let msg;
         try { msg = JSON.parse(data.payload); } catch(e) { return; }

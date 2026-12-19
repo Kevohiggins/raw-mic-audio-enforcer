@@ -17,6 +17,7 @@
     var _Reflect = Reflect;
     var _JSON = JSON;
     var _Math = Math;
+    var _Date = Date;
     var _Uint8Array = Uint8Array;
     var _RegExp = RegExp;
     var _FunctionCall = Function.prototype.call;
@@ -183,19 +184,33 @@
     // ============================================================
     var HANDSHAKE_ATTR = 'data-rme-hs';
     var channelSecret = null;
+    var createdSecret = false;
     var outSeq = 0;
     var lastInSeq = 0;
 
+    function clearHandshakeAttr() {
+        try {
+            var root = (typeof document !== 'undefined' && document) ? document.documentElement : null;
+            if (!root || !_getAttribute || !_removeAttribute || !channelSecret) return;
+            if (_FunctionCall.call(_getAttribute, root, HANDSHAKE_ATTR) === channelSecret) {
+                _FunctionCall.call(_removeAttribute, root, HANDSHAKE_ATTR);
+            }
+        } catch(e) {}
+    }
+
     function initSecret() {
+        if (channelSecret) return;
         try {
             var root = (typeof document !== 'undefined' && document) ? document.documentElement : null;
             if (!root || !_getAttribute || !_setAttribute || !_removeAttribute) return;
             var existing = _FunctionCall.call(_getAttribute, root, HANDSHAKE_ATTR);
             if (existing && existing.length >= 16) {
                 channelSecret = existing;
+                createdSecret = false;
                 _FunctionCall.call(_removeAttribute, root, HANDSHAKE_ATTR);
             } else {
                 channelSecret = randomHex32();
+                createdSecret = true;
                 _FunctionCall.call(_setAttribute, root, HANDSHAKE_ATTR, channelSecret);
                 if (_setTimeout) {
                     var created = channelSecret;
@@ -205,7 +220,7 @@
                                 _FunctionCall.call(_removeAttribute, root, HANDSHAKE_ATTR);
                             }
                         } catch(e) {}
-                    }, 1000);
+                    }, 5000);
                 }
             }
         } catch(e) {}
@@ -214,6 +229,7 @@
 
     function sendToContent(payloadObj) {
         try {
+            if (!channelSecret) initSecret();
             var payload = _jsonStringify(payloadObj);
             var seq = ++outSeq;
             var mac = channelSecret ? hmacSha256Hex(channelSecret, 'm2c:' + seq + ':' + payload) : '';
@@ -263,6 +279,11 @@
     var nativeAudioParamInfo = new _WeakMap();
     var loadedWorklets = new _WeakSet();
     var hasAnyLoadedWorklet = false;
+    var recorderMeta = new _WeakMap();
+    var encoderMeta = new _WeakMap();
+    var activeRecording = null;
+    var lastRecording = null;
+    var lastCapture = null;
 
     // Mapa acotado (máx. 32) de SDP modificado → SDP original para rollback real en setLocalDescription
     var mungedSdpToOriginal = new _Map();
@@ -365,11 +386,31 @@
             });
         }
         var p = currentConfig.protocols || {};
+        var hasWorklet = tracksOut.length > 0 && detectAppWorkletOnMic();
+        var recInfo = activeRecording || lastRecording || null;
+        if (tracksOut.length > 0) {
+            lastCapture = {
+                label: tracksOut[0].label,
+                sampleRate: tracksOut[0].sampleRate,
+                channelCount: tracksOut[0].channelCount,
+                echoCancellation: tracksOut[0].echoCancellation,
+                noiseSuppression: tracksOut[0].noiseSuppression,
+                autoGainControl: tracksOut[0].autoGainControl,
+                hasAppWorklet: hasWorklet,
+                recording: recInfo ? _assign({}, recInfo) : null,
+                endedAt: null
+            };
+        } else if (lastCapture) {
+            if (!lastCapture.endedAt) lastCapture.endedAt = _Date.now();
+            if (recInfo) lastCapture.recording = _assign({}, recInfo);
+        }
         return {
             isActive: !!currentConfig.isActive,
             channelMode: currentConfig.channelMode || 'auto',
             targetBitrate: getTargetBitrate(),
-            hasAppWorklet: tracksOut.length > 0 && detectAppWorkletOnMic(),
+            hasAppWorklet: hasWorklet,
+            recording: recInfo ? _assign({}, recInfo) : null,
+            lastCapture: tracksOut.length === 0 ? lastCapture : null,
             protocols: {
                 killEcho: p.killEcho !== false,
                 killNoise: p.killNoise !== false,
@@ -413,7 +454,17 @@
         else if (currentConfig.channelMode === '2') obj.channelCount = { ideal: 2 };
     }
 
-    function cleanFilterBag(bag, filters, killEcho, fixChannel) {
+    function isLowSampleRate(sr) {
+        if (typeof sr === 'number') return sr > 0 && sr < 44100;
+        if (sr && typeof sr === 'object') {
+            return (typeof sr.ideal === 'number' && sr.ideal < 44100) ||
+                (typeof sr.exact === 'number' && sr.exact < 44100) ||
+                (typeof sr.max === 'number' && sr.max < 44100);
+        }
+        return false;
+    }
+
+    function cleanFilterBag(bag, filters, killEcho, fixChannel, fixSampleRate) {
         if (!bag || typeof bag !== 'object') return bag;
         var copy = _assign({}, bag);
         for (var i = 0; i < filters.length; i++) {
@@ -421,34 +472,79 @@
         }
         if (killEcho && 'echoCancellationType' in copy) delete copy.echoCancellationType;
         if (fixChannel && copy.channelCount !== undefined) applyChannelMode(copy, false);
+        if (fixSampleRate && isLowSampleRate(copy.sampleRate)) delete copy.sampleRate;
         return copy;
+    }
+
+    function extractLegacySourceId(cloned) {
+        if (cloned.mandatory && typeof cloned.mandatory === 'object' && cloned.mandatory.sourceId) {
+            return cloned.mandatory.sourceId;
+        }
+        if (_isArray(cloned.optional)) {
+            for (var i = 0; i < cloned.optional.length; i++) {
+                var item = cloned.optional[i];
+                if (item && typeof item === 'object' && item.sourceId) return item.sourceId;
+            }
+        }
+        return null;
     }
 
     function sanitizeAudioObject(audioObj, tier, isDisplay) {
         var filtersToKill = getFiltersToKill(tier);
         var killEcho = currentConfig.protocols && currentConfig.protocols.killEcho;
         var fixChannel = !isDisplay && currentConfig.channelMode !== 'auto';
+        var fixSampleRate = !isDisplay && tier < 2;
         var cloned = (audioObj === true || !audioObj || typeof audioObj !== 'object')
             ? {} : _assign({}, audioObj);
+
+        var hasLegacy = Boolean((cloned.mandatory && typeof cloned.mandatory === 'object') || _isArray(cloned.optional));
+        var hasModernTop = ('echoCancellation' in cloned) || ('noiseSuppression' in cloned) ||
+            ('autoGainControl' in cloned) || _isArray(cloned.advanced);
+        var isPureLegacy = hasLegacy && !hasModernTop;
+
+        if (isPureLegacy) {
+            // En Chromium, mezclar mandatory/optional con claves modernas lanza TypeError.
+            // Tier 0: mantener sintaxis legacy pura; Tier 1+: migrar a W3C moderno preservando sourceId.
+            if (tier === 0) {
+                var mand = (cloned.mandatory && typeof cloned.mandatory === 'object')
+                    ? cleanFilterBag(cloned.mandatory, filtersToKill, killEcho, false, false)
+                    : {};
+                for (var li = 0; li < filtersToKill.length; li++) mand[filtersToKill[li]] = false;
+                cloned.mandatory = mand;
+                if (_isArray(cloned.optional)) {
+                    cloned.optional = _FunctionCall.call(_arrayMap, cloned.optional, function(o) {
+                        return cleanFilterBag(o, filtersToKill, killEcho, false, false);
+                    });
+                }
+                return cloned;
+            }
+            var srcId = extractLegacySourceId(cloned);
+            delete cloned.mandatory;
+            delete cloned.optional;
+            if (srcId && !cloned.deviceId) cloned.deviceId = { ideal: srcId };
+        }
 
         if (filtersToKill.length > 0) {
             for (var i = 0; i < filtersToKill.length; i++) cloned[filtersToKill[i]] = false;
             if (killEcho && 'echoCancellationType' in cloned) delete cloned.echoCancellationType;
             if (_isArray(cloned.advanced)) {
                 cloned.advanced = _FunctionCall.call(_arrayMap, cloned.advanced, function(a) {
-                    return cleanFilterBag(a, filtersToKill, killEcho, fixChannel);
+                    return cleanFilterBag(a, filtersToKill, killEcho, fixChannel, fixSampleRate);
                 });
             }
             if (cloned.mandatory && typeof cloned.mandatory === 'object') {
-                cloned.mandatory = cleanFilterBag(cloned.mandatory, filtersToKill, killEcho, false);
+                cloned.mandatory = cleanFilterBag(cloned.mandatory, filtersToKill, killEcho, false, false);
             }
             if (_isArray(cloned.optional)) {
                 cloned.optional = _FunctionCall.call(_arrayMap, cloned.optional, function(o) {
-                    return cleanFilterBag(o, filtersToKill, killEcho, false);
+                    return cleanFilterBag(o, filtersToKill, killEcho, false, false);
                 });
             }
         }
 
+        if (fixSampleRate && isLowSampleRate(cloned.sampleRate)) {
+            cloned.sampleRate = { ideal: 48000 };
+        }
         if (tier < 2) applyChannelMode(cloned, isDisplay);
         return cloned;
     }
@@ -621,9 +717,14 @@
         if (data.__rme !== 'c2m') return;
         if (typeof data.seq !== 'number' || data.seq <= lastInSeq) return;
         if (typeof data.payload !== 'string') return;
+        if (!channelSecret) initSecret();
         if (channelSecret) {
             var expected = hmacSha256Hex(channelSecret, 'c2m:' + data.seq + ':' + data.payload);
             if (data.mac !== expected) return;
+            if (createdSecret) {
+                createdSecret = false;
+                clearHandshakeAttr();
+            }
         }
         var msg;
         try { msg = _jsonParse(data.payload); } catch(e) { return; }
@@ -1343,31 +1444,206 @@
         }
 
         // --------------------------------------------------------
-        // 7. MediaRecorder (preserva subclases ES6 + fallback si el códec rechaza el bitrate)
+        // 7. MediaRecorder (subclases ES6, bitrate VBR en cascada y telemetría de grabación)
         // --------------------------------------------------------
+        function buildBitrateCascade(desiredBr, origBr) {
+            var minKeep = (typeof origBr === 'number' && origBr > 0) ? origBr : 0;
+            var raw = [desiredBr, 192000, 128000];
+            var out = [];
+            for (var i = 0; i < raw.length; i++) {
+                var v = raw[i];
+                if (v <= desiredBr && v > minKeep && out.indexOf(v) === -1) out.push(v);
+            }
+            if (out.length === 0 && desiredBr > 0) out.push(desiredBr);
+            return out;
+        }
+
+        function setRecordingState(api, active, mimeType, bitrate) {
+            var snap = {
+                api: api,
+                active: !!active,
+                mimeType: mimeType || '',
+                bitrate: bitrate || null,
+                updatedAt: _Date.now()
+            };
+            if (active) {
+                activeRecording = snap;
+                lastRecording = _assign({}, snap, { active: false });
+            } else {
+                if (activeRecording && activeRecording.api === api) activeRecording = null;
+                lastRecording = snap;
+            }
+            notifyLiveStatus();
+        }
+
         if (win.MediaRecorder && !wsHas(patchedProtos, win.MediaRecorder)) {
             var _MR = win.MediaRecorder;
             var WrappedMediaRecorder = function(stream, opts) {
                 var target = new.target || _MR;
                 var origArgs = _FunctionCall.call(_slice, arguments);
-                var hasAudio = Boolean(stream && typeof stream.getAudioTracks === 'function' && stream.getAudioTracks().length > 0);
+                var audioTracks = (stream && typeof stream.getAudioTracks === 'function') ? stream.getAudioTracks() : [];
+                var hasAudio = audioTracks.length > 0;
+                var hasVideo = Boolean(stream && typeof stream.getVideoTracks === 'function' && stream.getVideoTracks().length > 0);
                 var shouldForce = Boolean(hasAudio && currentConfig.isActive && currentConfig.protocols && currentConfig.protocols.mediaRecorder);
+                var rec = null;
+                var appliedBr = (opts && typeof opts.audioBitsPerSecond === 'number') ? opts.audioBitsPerSecond : null;
+
                 if (!shouldForce) {
-                    return _reflectConstruct(_MR, origArgs, target);
+                    rec = _reflectConstruct(_MR, origArgs, target);
+                } else {
+                    var targetBr = getTargetBitrate();
+                    var origBr = (opts && typeof opts.audioBitsPerSecond === 'number') ? opts.audioBitsPerSecond : 0;
+                    var desiredBr = origBr > targetBr ? origBr : targetBr;
+                    var baseOpts = opts ? _assign({}, opts) : {};
+                    // En grabaciones solo-audio, bitsPerSecond bajo puede limitar o chocar con audioBitsPerSecond
+                    if (!hasVideo && 'bitsPerSecond' in baseOpts) delete baseOpts.bitsPerSecond;
+                    if (baseOpts.audioBitrateMode === 'constant') delete baseOpts.audioBitrateMode;
+
+                    var cascade = buildBitrateCascade(desiredBr, 0);
+                    for (var ci = 0; ci < cascade.length; ci++) {
+                        var attemptOpts = _assign({}, baseOpts);
+                        attemptOpts.audioBitsPerSecond = cascade[ci];
+                        try {
+                            rec = _reflectConstruct(_MR, [stream, attemptOpts], target);
+                            appliedBr = cascade[ci];
+                            break;
+                        } catch(e) {}
+                    }
+                    if (!rec) {
+                        rec = _reflectConstruct(_MR, origArgs, target);
+                        appliedBr = (opts && typeof opts.audioBitsPerSecond === 'number') ? opts.audioBitsPerSecond : null;
+                    }
                 }
-                var finalOpts = opts ? _assign({}, opts) : {};
-                finalOpts.audioBitsPerSecond = getTargetBitrate();
-                try {
-                    return _reflectConstruct(_MR, [stream, finalOpts], target);
-                } catch(e) {
-                    // Fallback seguro si el contenedor/códec rechaza el bitrate forzado
-                    return _reflectConstruct(_MR, origArgs, target);
+
+                if (hasAudio && rec) {
+                    wmSet(recorderMeta, rec, {
+                        mimeType: (rec.mimeType || (opts && opts.mimeType) || ''),
+                        bitrate: appliedBr || rec.audioBitsPerSecond || null
+                    });
+                    if (typeof rec.addEventListener === 'function') {
+                        try {
+                            var onRecEnd = function() {
+                                var meta = wmGet(recorderMeta, rec);
+                                if (meta) setRecordingState('MediaRecorder', false, rec.mimeType || meta.mimeType, meta.bitrate);
+                            };
+                            rec.addEventListener('stop', onRecEnd);
+                            rec.addEventListener('error', onRecEnd);
+                        } catch(e) {}
+                    }
                 }
+                return rec;
             };
             WrappedMediaRecorder.prototype = _MR.prototype;
             _setPrototypeOf(WrappedMediaRecorder, _MR);
             wsAdd(patchedProtos, WrappedMediaRecorder);
             defineHardenedMethod(win, 'MediaRecorder', WrappedMediaRecorder);
+
+            if (_MR.prototype && !wsHas(patchedProtos, _MR.prototype)) {
+                wsAdd(patchedProtos, _MR.prototype);
+                if (typeof _MR.prototype.start === 'function') {
+                    var _mrStart = _MR.prototype.start;
+                    defineHardenedMethod(_MR.prototype, 'start', function() {
+                        var res = _FunctionApply.call(_mrStart, this, arguments);
+                        var meta = wmGet(recorderMeta, this);
+                        if (meta) {
+                            setRecordingState('MediaRecorder', true, this.mimeType || meta.mimeType, meta.bitrate || this.audioBitsPerSecond || null);
+                        }
+                        return res;
+                    });
+                }
+                if (typeof _MR.prototype.stop === 'function') {
+                    var _mrStop = _MR.prototype.stop;
+                    defineHardenedMethod(_MR.prototype, 'stop', function() {
+                        var res = _FunctionApply.call(_mrStop, this, arguments);
+                        var meta = wmGet(recorderMeta, this);
+                        if (meta) {
+                            setRecordingState('MediaRecorder', false, this.mimeType || meta.mimeType, meta.bitrate || this.audioBitsPerSecond || null);
+                        }
+                        return res;
+                    });
+                }
+            }
+        }
+
+        // --------------------------------------------------------
+        // 7b. WebCodecs AudioEncoder (grabaciones modernas Opus/AAC de alta calidad)
+        // --------------------------------------------------------
+        if (win.AudioEncoder && win.AudioEncoder.prototype && !wsHas(patchedProtos, win.AudioEncoder.prototype)) {
+            var aeProto = win.AudioEncoder.prototype;
+            wsAdd(patchedProtos, aeProto);
+
+            if (typeof aeProto.configure === 'function') {
+                var _aeConfigure = aeProto.configure;
+                defineHardenedMethod(aeProto, 'configure', function(config) {
+                    if (!currentConfig.isActive || !currentConfig.protocols || !currentConfig.protocols.mediaRecorder ||
+                        !config || typeof config !== 'object') {
+                        return _FunctionApply.call(_aeConfigure, this, arguments);
+                    }
+                    var codec = typeof config.codec === 'string' ? config.codec.toLowerCase() : '';
+                    if (/^(pcm|flac|ulaw|alaw)/i.test(codec)) {
+                        return _FunctionApply.call(_aeConfigure, this, arguments);
+                    }
+
+                    var targetBr = getTargetBitrate();
+                    var ceiling = codec.indexOf('opus') !== -1 ? 510000 : (/^(mp4a|aac)/i.test(codec) ? 320000 : targetBr);
+                    var origBr = typeof config.bitrate === 'number' ? config.bitrate : 0;
+                    var desiredBr = _Math.min(origBr > targetBr ? origBr : targetBr, ceiling);
+                    var isOpus = codec.indexOf('opus') !== -1;
+
+                    var candidates = [];
+                    if (isOpus) {
+                        var fullOpus = _assign({}, config);
+                        fullOpus.bitrate = desiredBr;
+                        if (fullOpus.bitrateMode === 'constant') fullOpus.bitrateMode = 'variable';
+                        var opusCfg = (config.opus && typeof config.opus === 'object') ? _assign({}, config.opus) : {};
+                        opusCfg.application = 'audio';
+                        opusCfg.usedtx = false;
+                        if (opusCfg.signal === 'voice') opusCfg.signal = 'auto';
+                        fullOpus.opus = opusCfg;
+                        candidates.push({ cfg: fullOpus, br: desiredBr });
+                    }
+                    var cascade = buildBitrateCascade(desiredBr, 0);
+                    for (var ci = 0; ci < cascade.length; ci++) {
+                        var brOnly = _assign({}, config);
+                        brOnly.bitrate = cascade[ci];
+                        if (brOnly.bitrateMode === 'constant') brOnly.bitrateMode = 'variable';
+                        candidates.push({ cfg: brOnly, br: cascade[ci] });
+                    }
+
+                    for (var k = 0; k < candidates.length; k++) {
+                        try {
+                            var res = _FunctionCall.call(_aeConfigure, this, candidates[k].cfg);
+                            wmSet(encoderMeta, this, { codec: config.codec || 'audio', bitrate: candidates[k].br });
+                            setRecordingState('AudioEncoder', true, config.codec || 'audio', candidates[k].br);
+                            return res;
+                        } catch(e) {}
+                    }
+                    var origRes = _FunctionApply.call(_aeConfigure, this, arguments);
+                    wmSet(encoderMeta, this, { codec: config.codec || 'audio', bitrate: origBr || null });
+                    setRecordingState('AudioEncoder', true, config.codec || 'audio', origBr || null);
+                    return origRes;
+                });
+            }
+
+            if (typeof aeProto.close === 'function') {
+                var _aeClose = aeProto.close;
+                defineHardenedMethod(aeProto, 'close', function() {
+                    var res = _FunctionApply.call(_aeClose, this, arguments);
+                    var meta = wmGet(encoderMeta, this);
+                    if (meta) setRecordingState('AudioEncoder', false, meta.codec, meta.bitrate);
+                    return res;
+                });
+            }
+
+            if (typeof aeProto.reset === 'function') {
+                var _aeReset = aeProto.reset;
+                defineHardenedMethod(aeProto, 'reset', function() {
+                    var res = _FunctionApply.call(_aeReset, this, arguments);
+                    var meta = wmGet(encoderMeta, this);
+                    if (meta) setRecordingState('AudioEncoder', false, meta.codec, meta.bitrate);
+                    return res;
+                });
+            }
         }
 
         // --------------------------------------------------------

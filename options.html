@@ -43,7 +43,7 @@
             <div class="protocol-item" style="border-top: 1px solid var(--border-color); padding-top: 15px; margin-top: 15px;">
                 <div>
                     <div class="protocol-label" data-i18n="audioQualityLabel">Calidad de Audio</div>
-                    <div class="protocol-desc" data-i18n="audioQualityDesc">Define el bitrate objetivo para las intercepciones WebRTC Opus y MediaRecorder.</div>
+                    <div class="protocol-desc" data-i18n="audioQualityDesc">Define el bitrate objetivo para WebRTC Opus, MediaRecorder y AudioEncoder.</div>
                 </div>
                 <select id="bitrateSelect" class="select-control" aria-label="Calidad de Audio" data-i18n-aria-label="audioQualityLabel">
                     <option value="64000" data-i18n="bitrate64">64 kbps (Baja - Voz estándar)</option>
@@ -218,7 +218,7 @@
             <div class="protocol-item">
                 <div>
                     <div class="protocol-label" data-i18n="protoMediaRecorderLabel">Forzar Calidad en Grabaciones</div>
-                    <div class="protocol-desc" data-i18n="protoMediaRecorderDesc">Aplica el bitrate elegido a MediaRecorder con fallback seguro</div>
+                    <div class="protocol-desc" data-i18n="protoMediaRecorderDesc">Aplica el bitrate elegido a MediaRecorder y WebCodecs (AudioEncoder) con fallback seguro</div>
                 </div>
                 <label class="switch">
                     <input type="checkbox" id="protoMediaRecorder" aria-label="Forzar Calidad en Grabaciones" data-i18n-aria-label="protoMediaRecorderLabel">
